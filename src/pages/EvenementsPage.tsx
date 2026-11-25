@@ -143,9 +143,9 @@ export default function EvenementsPage() {
         </CardContent>
       </Card>
 
-      <InterventionDemandsCard residences={residences} />
-
       <Outlet context={{ events, loading, filters } satisfies EvenementsOutletContext} />
+
+      <InterventionDemandsCard residences={residences} />
 
       <EventFormDialog
         open={creating}

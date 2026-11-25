@@ -475,35 +475,6 @@ function EventFormDialogContent({
             />
           </div>
           <div className="flex flex-col gap-2">
-            <div
-              className={cn("grid grid-cols-2 gap-3", dateLockedReason && "pointer-events-none opacity-60")}
-            >
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="event-date">{demandMode ? "Répondre avant le" : "Date"}</Label>
-                <DateInput value={eventDateOnly} onChange={setEventDateOnly} className="w-full" />
-              </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="event-time">{demandMode ? "Heure" : "Heure (optionnel)"}</Label>
-                <Input
-                  id="event-time"
-                  type="time"
-                  required={demandMode}
-                  disabled={restDisabled || !!dateLockedReason}
-                  value={eventTime}
-                  onChange={(e) => setEventTime(e.target.value)}
-                />
-              </div>
-            </div>
-            {demandMode && (
-              <p className="text-xs text-muted-foreground">
-                Le prestataire accepte ou refuse avant cette date, puis choisit lui-même le jour et le créneau de son
-                passage : l'intervention apparaît alors dans l'application. Sans réponse dans ce délai, vous êtes
-                prévenu et pouvez en mandater un autre.
-              </p>
-            )}
-            {dateLockedReason && <p className="text-xs text-muted-foreground">{dateLockedReason}</p>}
-          </div>
-          <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
               <Label htmlFor="event-presta">Prestataire</Label>
               {pathImage && (
@@ -560,6 +531,36 @@ function EventFormDialogContent({
               Urgent
             </label>
           )}
+          <div className="flex flex-col gap-2">
+            <div
+              className={cn("grid grid-cols-2 gap-3", dateLockedReason && "pointer-events-none opacity-60")}
+            >
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="event-date">{demandMode ? "Date limite de réponse" : "Date"}</Label>
+                <DateInput value={eventDateOnly} onChange={setEventDateOnly} className="w-full" />
+              </div>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="event-time">{demandMode ? "Heure limite de réponse" : "Heure (optionnel)"}</Label>
+                <Input
+                  id="event-time"
+                  type="time"
+                  required={demandMode}
+                  disabled={restDisabled || !!dateLockedReason}
+                  value={eventTime}
+                  onChange={(e) => setEventTime(e.target.value)}
+                />
+              </div>
+            </div>
+            {demandMode && (
+              <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                <span className="font-semibold">Ce n'est pas la date de l'intervention.</span> Le prestataire accepte
+                ou refuse avant cette date limite, puis choisit lui-même le jour et le créneau de son passage :
+                l'intervention apparaît alors dans l'application. Sans réponse dans ce délai, vous êtes prévenu et
+                pouvez en mandater un autre.
+              </p>
+            )}
+            {dateLockedReason && <p className="text-xs text-muted-foreground">{dateLockedReason}</p>}
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-2">
               <Label htmlFor="event-batiment">Bâtiment (optionnel)</Label>
