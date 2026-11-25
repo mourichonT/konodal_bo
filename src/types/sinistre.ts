@@ -74,4 +74,7 @@ export type Sinistre = {
   interventionDate: Date | null
   archived: boolean
   user: string
+  // Publié anonymement dans l'app (Post.hideUser) : les voisins ne voient
+  // pas l'auteur, le syndic si.
+  hideUser: boolean
 }

@@ -138,6 +138,7 @@ export type ProMission = {
   refusalReason: string
   cancelReason: string
   createdByName: string
+  acceptedAt: Date | null
   createdAt: Date | null
   updatedAt: Date | null
 }
@@ -193,6 +194,7 @@ function toProMission(d: QueryDocumentSnapshot<DocumentData>): ProMission {
     refusalReason: (data.refusalReason as string) ?? "",
     cancelReason: (data.cancelReason as string) ?? "",
     createdByName: (data.createdByName as string) ?? "",
+    acceptedAt: data.acceptedAt?.toDate?.() ?? null,
     createdAt: data.createdAt?.toDate?.() ?? null,
     updatedAt: data.updatedAt?.toDate?.() ?? null,
   }
@@ -308,6 +310,9 @@ export type ProMissionFinance = {
   // PDF reçu par mail (pro_envoyer_facture), dernière relance du prestataire.
   factureEnvoyeeAt: Date | null
   factureRelanceeAt: Date | null
+  // Qui a noté le paiement : le syndic (règlement déclaré) ou l'entreprise
+  // (encaissement constaté).
+  encaissementSource: "syndic" | "entreprise" | null
   avoirs: ProAvoir[]
 }
 
@@ -325,6 +330,7 @@ export function subscribeToMissionFinance(missionId: string, onData: (f: ProMiss
       paidAt: x.paidAt?.toDate?.() ?? null,
       factureEnvoyeeAt: x.factureEnvoyeeAt?.toDate?.() ?? null,
       factureRelanceeAt: x.factureRelanceeAt?.toDate?.() ?? null,
+      encaissementSource: (x.encaissementSource as ProMissionFinance["encaissementSource"]) ?? null,
       avoirs: ((x.avoirs as Record<string, unknown>[]) ?? []).map((a) => ({
         factureId: String(a.factureId ?? ""),
         factureNumero: String(a.factureNumero ?? ""),
@@ -336,12 +342,30 @@ export function subscribeToMissionFinance(missionId: string, onData: (f: ProMiss
   })
 }
 
-// « Bon à payer » (le syndic valide le paiement) ou « Payée ».
-export function setProFactureStatut(missionId: string, statut: "bon_a_payer" | "payee"): Promise<unknown> {
-  return call("pro_update_facture_statut", { missionId, statut })
+// « Bon à payer » (le syndic valide le paiement) ou « Payée », réglée le
+// `date` (« AAAA-MM-JJ », aujourd'hui par défaut) : le serveur refuse une
+// date future ou antérieure à la facture (INVALID_ARGUMENT, motif en
+// français), et une facture déjà payée.
+export function setProFactureStatut(missionId: string, statut: "bon_a_payer" | "payee", date?: string): Promise<unknown> {
+  return call("pro_update_facture_statut", { missionId, statut, ...(date ? { date } : {}) })
 }
 
-export type ProMessage = { id: string; side: "pro" | "syndic" | "system"; authorName: string; text: string; createdAt: Date | null }
+// Jour de Paris, « AAAA-MM-JJ » (celui que retient le serveur par défaut).
+export function todayParis(): string {
+  return new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" })
+}
+
+// Messages système du fil (system_message de pro.py) : pictogramme.
+export type ProMessageIcon = "info" | "file" | "check" | "alert" | "receipt" | "calendar"
+
+export type ProMessage = {
+  id: string
+  side: "pro" | "syndic" | "system"
+  authorName: string
+  text: string
+  icon: ProMessageIcon | null
+  createdAt: Date | null
+}
 
 export function subscribeToMissionMessages(missionId: string, onData: (m: ProMessage[]) => void): Unsubscribe {
   return onSnapshot(query(collection(db, "missions", missionId, "messages"), orderBy("createdAt")), (snap) =>
@@ -353,6 +377,7 @@ export function subscribeToMissionMessages(missionId: string, onData: (m: ProMes
           side: (x.side as ProMessage["side"]) ?? "system",
           authorName: (x.authorName as string) ?? "",
           text: (x.text as string) ?? "",
+          icon: (x.icon as ProMessageIcon) ?? null,
           createdAt: x.createdAt?.toDate?.() ?? null,
         }
       })

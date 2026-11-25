@@ -1,38 +1,35 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useParams } from "react-router-dom"
 import { doc, getDoc } from "firebase/firestore"
 import { toast } from "sonner"
-import {
-  Archive,
-  ArchiveRestore,
-  ArrowLeft,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  FileDown,
-  HardHat,
-} from "lucide-react"
+import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, FileDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { EventFormDialog } from "@/components/EventFormDialog"
-import { SinistreMissionsCard } from "@/components/pro/SinistreMissionsCard"
 import { PostCommentsCard } from "@/components/PostCommentsCard"
 import { SinistreMediaViewer } from "@/components/SinistreMediaViewer"
 import { SinistrePriorityIcon } from "@/components/SinistrePriorityIcon"
+import { DevisDialog, PaymentDialog, WriteToDeclarantDialog } from "@/components/sinistre/SinistreDialogs"
+import { SinistreHistoryCard } from "@/components/sinistre/SinistreHistoryCard"
+import { SinistreInfoCard } from "@/components/sinistre/SinistreInfoCard"
+import { SinistreMissionPanel } from "@/components/sinistre/SinistreMissionPanel"
+import { SinistreSignalementsCard } from "@/components/sinistre/SinistreSignalementsCard"
+import { SinistreStageBadge, SinistreStepper } from "@/components/sinistre/SinistreStepper"
+import { SinistreTodoBanner } from "@/components/sinistre/SinistreTodoBanner"
 import { db } from "@/firebase"
 import { useAuth } from "@/lib/auth-context"
 import { createEvent, findInterventionEventId, KONODAL_LOGO_HORIZONTAL_URL } from "@/lib/events"
-import { isAwaitingResponse, subscribeToSinistreMissions, type ProMission } from "@/lib/proAccounts"
+import {
+  cancelProMission,
+  decideProDevis,
+  isAwaitingResponse,
+  openProFacture,
+  setProFactureStatut,
+  subscribeToSinistreMissions,
+  type ProDevis,
+  type ProMission,
+} from "@/lib/proAccounts"
 import {
   subscribeToSinistre,
   subscribeToSinistreSignalements,
@@ -41,24 +38,29 @@ import {
   updateSinistrePriority,
   updateSinistreStatut,
 } from "@/lib/sinistres"
+import { sinistreBuildings, sinistreProgress } from "@/lib/sinistreProgress"
 import { exportElementToPdf, waitForImagesToLoad } from "@/lib/exportPdf"
-import { resolveUsersByUids, subscribeToUser, subscribeToUserLots, type UserLot } from "@/lib/users"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { useAllSinistres } from "@/hooks/useAllSinistres"
+import { useMissionDetails } from "@/hooks/useMissionDetails"
+import { declarantName, useSinistreDeclarants, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
 import {
-  SINISTRE_PRIORITIES,
-  SINISTRE_STATUSES,
   sinistrePriorityLabels,
-  sinistreStatusDotClass,
-  sinistreStatusTextClass,
   sinistreStatusLabels,
+  sinistreStatusTextClass,
   type SinistrePriority,
   type SinistreStatus,
 } from "@/types/sinistre"
 import type { Sinistre } from "@/types/sinistre"
-import type { KonodalUser } from "@/types/user"
-import type { GeranceRef } from "@/types/residence"
+import type { Address, GeranceRef } from "@/types/residence"
 
+const longDate = (d: Date) =>
+  `le ${d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} à ${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`
+
+// Fiche sinistre (maquette « Sinistre Detail BO ») : frise d'avancement,
+// prochaine action, prestataire (devis et factures Konodal Pro),
+// signalements des résidents, historique ; informations et commentaires à
+// droite.
 export default function SinistreDetailPage() {
   const { residenceId, postId } = useParams<{ residenceId: string; postId: string }>()
   const reportRef = useRef<HTMLDivElement>(null)
@@ -71,11 +73,13 @@ export default function SinistreDetailPage() {
   const [updating, setUpdating] = useState(false)
   const [updatingPriority, setUpdatingPriority] = useState(false)
   const [updatingArchived, setUpdatingArchived] = useState(false)
-  // Sortie du statut "Non envoyé" via ce dropdown : même garde que le
-  // drag-and-drop Kanban, cf. SinistresKanbanPage.tsx (pose declaredDate,
-  // irréversible côté règle Firestore).
+  const [busy, setBusy] = useState(false)
+  // Sortie du statut "Non envoyé" : même garde que le drag-and-drop Kanban,
+  // cf. SinistresKanbanPage.tsx (pose declaredDate, irréversible côté règle
+  // Firestore).
   const [pendingStatus, setPendingStatus] = useState<SinistreStatus | null>(null)
   const [residenceName, setResidenceName] = useState<string | null>(null)
+  const [residenceAddress, setResidenceAddress] = useState("")
   const [contactRefs, setContactRefs] = useState<Record<string, boolean> | undefined>(undefined)
   const [geranceRef, setGeranceRef] = useState<GeranceRef | undefined>(undefined)
   const [csmembers, setCsmembers] = useState<string[] | undefined>(undefined)
@@ -84,8 +88,10 @@ export default function SinistreDetailPage() {
   // une seule à la fois en attente de réponse (pro_create_mission).
   const [missions, setMissions] = useState<ProMission[]>([])
   const [interventionEventId, setInterventionEventId] = useState<string | undefined>(undefined)
-  const [mediaIndex, setMediaIndex] = useState(0)
   const [exportingPdf, setExportingPdf] = useState(false)
+  const [openDevis, setOpenDevis] = useState<ProDevis | null>(null)
+  const [paying, setPaying] = useState(false)
+  const [writeTo, setWriteTo] = useState<{ uid: string; topic: string; text: string } | null>(null)
 
   const { sinistres: allSinistres } = useAllSinistres((message) => toast.error(message))
 
@@ -123,10 +129,15 @@ export default function SinistreDetailPage() {
   useEffect(() => {
     if (!residenceId) return
     getDoc(doc(db, "residences", residenceId)).then((snap) => {
-      setResidenceName(snap.exists() ? ((snap.data().name as string) ?? null) : null)
-      setContactRefs(snap.exists() ? (snap.data().contactRefs as Record<string, boolean> | undefined) : undefined)
-      setGeranceRef(snap.exists() ? (snap.data().geranceRef as GeranceRef | undefined) : undefined)
-      setCsmembers(snap.exists() ? (snap.data().csmembers as string[] | undefined) : undefined)
+      const data = snap.exists() ? snap.data() : undefined
+      setResidenceName((data?.name as string) ?? null)
+      const address = data?.address as Address | undefined
+      setResidenceAddress(
+        address ? [address.street, [address.zipCode, address.city].filter(Boolean).join(" ")].filter(Boolean).join(", ") : ""
+      )
+      setContactRefs(data?.contactRefs as Record<string, boolean> | undefined)
+      setGeranceRef(data?.geranceRef as GeranceRef | undefined)
+      setCsmembers(data?.csmembers as string[] | undefined)
     })
   }, [residenceId])
 
@@ -135,26 +146,34 @@ export default function SinistreDetailPage() {
     return subscribeToSinistreSignalements(
       residenceId,
       postId,
-      (data) => setSignalements(data),
+      (data) =>
+        setSignalements(
+          [...data].sort((a, b) => (a.creationDate?.getTime() ?? 0) - (b.creationDate?.getTime() ?? 0))
+        ),
       (error) => toast.error("Impossible de charger les déclarations associées : " + error.message)
     )
   }, [residenceId, postId])
 
+  const items = useMemo(() => (sinistre ? [sinistre, ...signalements] : []), [sinistre, signalements])
+  const declarants = useSinistreDeclarants(residenceId ?? "", items.map((i) => i.user))
+  const details = useMissionDetails(missions)
+  const progress = useMemo(
+    () => (sinistre ? sinistreProgress(sinistre, missions, details) : null),
+    [sinistre, missions, details]
+  )
+
   if (!residenceId || !postId) return null
 
-  const currentIndex = allSinistres.findIndex(
-    (s) => s.residenceId === residenceId && s.id === postId
-  )
+  const currentIndex = allSinistres.findIndex((s) => s.residenceId === residenceId && s.id === postId)
   const previous = currentIndex > 0 ? allSinistres[currentIndex - 1] : null
-  const next =
-    currentIndex >= 0 && currentIndex < allSinistres.length - 1 ? allSinistres[currentIndex + 1] : null
+  const next = currentIndex >= 0 && currentIndex < allSinistres.length - 1 ? allSinistres[currentIndex + 1] : null
 
   async function applyStatusChange(statut: SinistreStatus, options?: { markDeclared?: boolean }) {
     if (!residenceId || !postId) return
     setUpdating(true)
     try {
       await updateSinistreStatut(residenceId, postId, statut, options)
-      toast.success("Statut mis à jour")
+      toast.success(statut === "En cours" ? "Sinistre pris en charge" : statut === "Terminé" ? "Sinistre clôturé" : "Statut mis à jour")
     } catch (err) {
       toast.error("Échec de la mise à jour : " + (err as Error).message)
     } finally {
@@ -216,11 +235,11 @@ export default function SinistreDetailPage() {
     try {
       // La copie hors-écran (ref) ne se monte qu'une fois exportingPdf à
       // true - attend qu'elle existe avant de continuer, la mise en page
-      // visible (carrousel) n'est jamais touchée.
+      // visible n'est jamais touchée.
       while (!reportRef.current) {
         await new Promise((resolve) => requestAnimationFrame(resolve))
       }
-      await waitForImagesToLoad(reportRef.current, mediaItems.length)
+      await waitForImagesToLoad(reportRef.current, items.length)
       await exportElementToPdf(reportRef.current, `rapport_sinistre_${postId}.pdf`)
     } catch (err) {
       toast.error("Échec de l'export PDF : " + (err as Error).message)
@@ -229,306 +248,230 @@ export default function SinistreDetailPage() {
     }
   }
 
-  const mediaItems = sinistre
+  async function run(action: () => Promise<unknown>, success: string) {
+    setBusy(true)
+    try {
+      await action()
+      toast.success(success)
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const mission = progress?.mission ?? null
+  const mandateDisabledReason =
+    sinistre?.statut === "Terminé"
+      ? "Sinistre clôturé : plus d'intervention à demander"
+      : pendingDemand
+        ? `${pendingDemand.contactName || "Le prestataire"} n'a pas encore répondu : annulez sa demande pour en mandater un autre`
+        : null
+  const interventionEventPath = mission?.currentEventId
+    ? `/evenements/${residenceId}/${mission.currentEventId}`
+    : interventionEventId
+      ? `/evenements/${residenceId}/${interventionEventId}`
+      : null
+  const buildings = sinistre ? sinistreBuildings(items, declarants) : []
+  const subtitle = sinistre
     ? [
-        { key: sinistre.id, pathImage: sinistre.pathImage, label: "Déclaration principale" },
-        ...signalements.map((s, i) => ({
-          key: s.id,
-          pathImage: s.pathImage,
-          label: `Déclaration ${i + 2}`,
-        })),
+        `#${sinistre.id.slice(-6).toUpperCase()}`,
+        residenceName,
+        buildings.length ? `${buildings.length > 1 ? "Bâtiments" : "Bâtiment"} ${buildings.join(" et ")}` : "",
+        `${items.length} signalement${items.length > 1 ? "s" : ""}`,
+        `priorité ${sinistrePriorityLabels[sinistre.priority].toLowerCase()}`,
       ]
-    : []
-  const activeMediaIndex = Math.min(mediaIndex, Math.max(mediaItems.length - 1, 0))
+        .filter(Boolean)
+        .join(" · ")
+    : ""
+
+  function writeToDeclarant(uid: string) {
+    if (!sinistre) return
+    const title = sinistre.title || "votre signalement"
+    const stage = progress?.stage
+    if ((stage === "planifiee" || stage === "intervention_directe") && progress?.eventDate) {
+      setWriteTo({
+        uid,
+        topic: `Intervention prévue : ${title}`,
+        text: `Bonjour,\n\nL'intervention pour « ${title} » est prévue ${longDate(progress.eventDate)}${mission?.contactName ? ` (${mission.contactName})` : ""}.\n\nCordialement,`,
+      })
+    } else if (stage === "cloture") {
+      setWriteTo({
+        uid,
+        topic: `Sinistre traité : ${title}`,
+        text: `Bonjour,\n\nLe sinistre « ${title} » est traité et clôturé. Merci pour votre signalement.\n\nCordialement,`,
+      })
+    } else {
+      setWriteTo({ uid, topic: `Votre signalement : ${title}`, text: "Bonjour,\n\n" })
+    }
+  }
+
+  async function cancelDemand() {
+    if (!mission) return
+    const reason = window.prompt(`Annuler la demande faite à ${mission.contactName} ? Motif (envoyé au prestataire, facultatif) :`)
+    if (reason === null) return
+    await run(() => cancelProMission(mission.id, reason), "Demande annulée")
+  }
+
+  const navButton = "size-9 rounded-xl bg-white p-0"
 
   return (
-    <div className="-mt-[20px] flex flex-col gap-8">
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <Link
-            to={backTo}
-            className="flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Sinistres
-          </Link>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!previous}
-              render={
-                previous ? (
-                  <Link to={`/sinistres/${previous.residenceId}/${previous.id}`} state={location.state} />
-                ) : undefined
-              }
-            >
-              <ChevronLeft />
-              Précédent
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!next}
-              render={
-                next ? (
-                  <Link to={`/sinistres/${next.residenceId}/${next.id}`} state={location.state} />
-                ) : undefined
-              }
-            >
-              Suivant
-              <ChevronRight />
-            </Button>
+    <div className="-mt-[20px] flex flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        <Link
+          to={backTo}
+          className="flex w-fit items-center gap-1 text-sm font-medium text-[oklch(42%_0.1_155)] hover:underline"
+        >
+          <ChevronLeft className="size-4" />
+          Sinistres
+        </Link>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-2xl font-extrabold tracking-tight text-[oklch(22%_0.01_150)]">
+                {sinistre ? sinistre.title || "Sans titre" : loading ? "…" : "Sinistre introuvable"}
+              </h1>
+              {progress && <SinistreStageBadge {...progress.badge} />}
+              {sinistre?.archived && (
+                <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">Archivé</span>
+              )}
+            </div>
+            {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}
           </div>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-extrabold tracking-tight text-[oklch(22%_0.01_150)]">
-            {sinistre ? sinistre.title || "Sans titre" : loading ? "…" : "Sinistre introuvable"}
-          </h1>
           {sinistre && (
             <div className="flex items-center gap-2">
               <Button
-                size="sm"
-                disabled={sinistre.statut === "Terminé" || !!sinistre.interventionDate || !!pendingDemand}
-                title={
-                  sinistre.statut === "Terminé"
-                    ? "Ticket terminé : plus d'intervention à programmer"
-                    : sinistre.interventionDate
-                      ? "Une intervention est déjà programmée pour ce ticket"
-                      : pendingDemand
-                        ? `${pendingDemand.contactName || "Le prestataire"} n'a pas encore répondu : annulez sa demande pour en mandater un autre`
-                        : "Demander l'intervention d'un prestataire (lien par mail, ou Konodal Pro)"
+                variant="outline"
+                className={navButton}
+                disabled={!previous}
+                aria-label="Sinistre précédent"
+                nativeButton={!previous}
+                render={
+                  previous ? (
+                    <Link to={`/sinistres/${previous.residenceId}/${previous.id}`} state={location.state} />
+                  ) : undefined
                 }
-                onClick={() => setSchedulingIntervention(true)}
-                className="bg-sky-500 hover:bg-sky-600 dark:bg-sky-600 dark:hover:bg-sky-700"
               >
-                <HardHat />
-                Mandater un prestataire
+                <ChevronLeft />
               </Button>
               <Button
-                size="sm"
-                disabled={exportingPdf}
-                onClick={handleExportPdf}
-                className="bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-600 dark:text-slate-100 dark:hover:bg-slate-500"
+                variant="outline"
+                className={navButton}
+                disabled={!next}
+                aria-label="Sinistre suivant"
+                nativeButton={!next}
+                render={next ? <Link to={`/sinistres/${next.residenceId}/${next.id}`} state={location.state} /> : undefined}
               >
+                <ChevronRight />
+              </Button>
+              <Button variant="outline" className="h-9 rounded-xl bg-white px-3" disabled={exportingPdf} onClick={handleExportPdf}>
                 <FileDown />
                 Exporter en PDF
+              </Button>
+              <Button
+                variant="outline"
+                className="h-9 rounded-xl bg-white px-3"
+                disabled={updatingArchived}
+                onClick={handleToggleArchived}
+                title={sinistre.archived ? undefined : "Retire le ticket du Kanban, sans changer son statut"}
+              >
+                {sinistre.archived ? <ArchiveRestore /> : <Archive />}
+                {sinistre.archived ? "Désarchiver" : "Archiver"}
               </Button>
             </div>
           )}
         </div>
       </div>
 
-      {!loading && !sinistre && (
-        <p className="text-muted-foreground">Ce sinistre n'existe pas ou a été supprimé.</p>
-      )}
+      {!loading && !sinistre && <p className="text-muted-foreground">Ce sinistre n'existe pas ou a été supprimé.</p>}
 
-      {sinistre && (
-          <div className="grid gap-6 lg:grid-cols-2">
-            <div className="flex flex-col gap-6">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">Ticket</CardTitle>
-                </CardHeader>
-                <CardContent className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-                  <div className="flex flex-col gap-3">
-                    <div>
-                      <span className="text-muted-foreground">N° ticket : </span>
-                      #{sinistre.id.slice(-6).toUpperCase()}
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">Résidence : </span>
-                      {residenceName ?? "—"}
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">Date de la 1ère déclaration : </span>
-                      {sinistre.creationDate ? sinistre.creationDate.toLocaleDateString("fr-FR") : "—"}
-                    </div>
-                    {sinistre.inProgressDate && (
-                      <div>
-                        <span className="text-muted-foreground">Date de prise en charge : </span>
-                        {sinistre.inProgressDate.toLocaleDateString("fr-FR")}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex flex-col gap-3">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        disabled={updating}
-                        className="flex w-fit items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-                      >
-                        <span className="text-muted-foreground">Statut :</span>
-                        <span className={cn("font-medium", sinistreStatusTextClass[sinistre.statut as SinistreStatus])}>
-                          {sinistreStatusLabels[sinistre.statut as SinistreStatus] ?? sinistre.statut}
-                        </span>
-                        <ChevronDown className="size-4 text-muted-foreground" />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-48">
-                        <DropdownMenuRadioGroup
-                          value={sinistre.statut}
-                          onValueChange={(value) => handleStatusChange(value as SinistreStatus)}
-                        >
-                          <DropdownMenuLabel>Statut</DropdownMenuLabel>
-                          {SINISTRE_STATUSES.map((statut) => (
-                            <DropdownMenuRadioItem
-                              key={statut}
-                              value={statut}
-                              disabled={statut === "Non envoyé" && !!sinistre.declaredDate}
-                              className="gap-2"
-                            >
-                              <span className={cn("size-2 shrink-0 rounded-full", sinistreStatusDotClass[statut])} />
-                              {sinistreStatusLabels[statut]}
-                            </DropdownMenuRadioItem>
-                          ))}
-                        </DropdownMenuRadioGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+      {sinistre && progress && (
+        <>
+          <SinistreStepper steps={progress.steps} />
 
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        disabled={updatingPriority}
-                        className="flex w-fit items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-                      >
-                        <span className="text-muted-foreground">Priorité :</span>
-                        <SinistrePriorityIcon priority={sinistre.priority} className="size-3.5" />
-                        {sinistrePriorityLabels[sinistre.priority]}
-                        <ChevronDown className="size-4 text-muted-foreground" />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-48">
-                        <DropdownMenuRadioGroup
-                          value={sinistre.priority}
-                          onValueChange={(value) => handlePriorityChange(value as SinistrePriority)}
-                        >
-                          <DropdownMenuLabel>Priorité</DropdownMenuLabel>
-                          {SINISTRE_PRIORITIES.map((priority) => (
-                            <DropdownMenuRadioItem key={priority} value={priority} className="gap-2">
-                              <SinistrePriorityIcon priority={priority} className="size-3.5" />
-                              {sinistrePriorityLabels[priority]}
-                            </DropdownMenuRadioItem>
-                          ))}
-                        </DropdownMenuRadioGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                    {(sinistre.statut === "Terminé" || sinistre.archived) && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="w-fit"
-                        disabled={updatingArchived}
-                        onClick={handleToggleArchived}
-                      >
-                        {sinistre.archived ? <ArchiveRestore /> : <Archive />}
-                        {sinistre.archived ? "Désarchiver" : "Archiver"}
-                      </Button>
-                    )}
-                  </div>
-
-                  {sinistre.interventionDate && (
-                    <div className="col-span-2 flex items-center justify-between gap-2 border-t pt-3">
-                      <span>
-                        <span className="text-muted-foreground">Date d'intervention : </span>
-                        {sinistre.interventionDate.toLocaleDateString("fr-FR")}{" "}
-                        {sinistre.interventionDate.toLocaleTimeString("fr-FR", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                      {interventionEventId && (
-                        <Button
-                          size="sm"
-                          render={<Link to={`/evenements/${residenceId}/${interventionEventId}`} />}
-                          className="bg-sky-500 hover:bg-sky-600 dark:bg-sky-600 dark:hover:bg-sky-700"
-                        >
-                          <Eye />
-                          Voir l'intervention
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-
-              <SinistreMissionsCard residenceId={residenceId} sinistreId={postId} />
-
-              <DeclarantCard
-                title="Déclarant"
-                uid={sinistre.user}
-                residenceId={residenceId}
-                description={sinistre.description}
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(300px,380px)]">
+            <div className="flex min-w-0 flex-col gap-6">
+              <SinistreTodoBanner
+                sinistre={sinistre}
+                progress={progress}
+                handlers={{
+                  declarant: declarantName(declarants[sinistre.user]),
+                  busy: busy || updating,
+                  mandateDisabledReason,
+                  interventionPath: interventionEventPath,
+                  onTake: () => handleStatusChange("En cours"),
+                  onMandate: () => setSchedulingIntervention(true),
+                  onCancelDemand: () => void cancelDemand(),
+                  onOpenDevis: () => setOpenDevis(progress.devisAValider),
+                  onAcceptDevis: () => {
+                    if (mission && progress.devisAValider) {
+                      void run(() => decideProDevis(mission.id, progress.devisAValider!.id, true), "Devis accepté")
+                    }
+                  },
+                  onOpenFacture: () => {
+                    if (mission && progress.finance?.factureId) {
+                      void openProFacture(mission.id, progress.finance.factureId).catch((err: Error) => toast.error(err.message))
+                    }
+                  },
+                  onBonAPayer: () => {
+                    if (mission) void run(() => setProFactureStatut(mission.id, "bon_a_payer"), "Bon à payer donné")
+                  },
+                  onPay: () => setPaying(true),
+                  onClose: () => handleStatusChange("Terminé"),
+                  onWriteDeclarant: () => writeToDeclarant(sinistre.user),
+                }}
               />
 
-              {signalements.map((signalement, i) => (
-                <DeclarantCard
-                  key={signalement.id}
-                  title={`Déclarant ${i + 2}`}
-                  uid={signalement.user}
-                  residenceId={residenceId}
-                  description={signalement.description}
-                />
-              ))}
+              <SinistreMissionPanel
+                residenceId={residenceId}
+                mission={mission}
+                detail={mission ? details[mission.id] : undefined}
+                previous={missions.filter((m) => m.id !== mission?.id)}
+                fallbackEventId={interventionEventId}
+                mandateDisabledReason={mandateDisabledReason}
+                onMandate={() => setSchedulingIntervention(true)}
+                onOpenDevis={setOpenDevis}
+              />
+
+              <SinistreSignalementsCard
+                key={progress.stage === "a_prendre" || progress.stage === "non_transmis" ? "ouvert" : "replie"}
+                items={items}
+                declarants={declarants}
+                defaultOpen={progress.stage === "a_prendre" || progress.stage === "non_transmis"}
+                onWrite={writeToDeclarant}
+              />
+
+              <SinistreHistoryCard
+                sinistre={sinistre}
+                signalements={signalements}
+                declarants={declarants}
+                missions={missions}
+                details={details}
+                current={mission}
+              />
             </div>
 
-            <div className="flex flex-col gap-6">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">Photo / vidéo</CardTitle>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-3">
-                  <SinistreMediaViewer
-                    pathImage={mediaItems[activeMediaIndex]?.pathImage ?? ""}
-                    className="aspect-video w-full rounded-lg"
-                  />
-                  {mediaItems.length > 1 && (
-                    <>
-                      <div className="flex items-center justify-between">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={activeMediaIndex === 0}
-                          onClick={() => setMediaIndex(activeMediaIndex - 1)}
-                        >
-                          <ChevronLeft />
-                        </Button>
-                        <span className="text-xs text-muted-foreground">
-                          {mediaItems[activeMediaIndex]?.label} ({activeMediaIndex + 1}/{mediaItems.length})
-                        </span>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={activeMediaIndex === mediaItems.length - 1}
-                          onClick={() => setMediaIndex(activeMediaIndex + 1)}
-                        >
-                          <ChevronRight />
-                        </Button>
-                      </div>
-                      <div className="flex justify-center gap-1.5">
-                        {mediaItems.map((item, i) => (
-                          <button
-                            key={item.key}
-                            type="button"
-                            aria-label={item.label}
-                            onClick={() => setMediaIndex(i)}
-                            className={cn(
-                              "size-1.5 rounded-full",
-                              i === activeMediaIndex ? "bg-foreground" : "bg-muted-foreground/30"
-                            )}
-                          />
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </CardContent>
-              </Card>
-
+            <div className="flex min-w-0 flex-col gap-6">
+              <SinistreInfoCard
+                sinistre={sinistre}
+                items={items}
+                declarants={declarants}
+                residenceName={residenceName}
+                residenceAddress={residenceAddress}
+                updatingStatus={updating}
+                updatingPriority={updatingPriority}
+                onStatusChange={handleStatusChange}
+                onPriorityChange={handlePriorityChange}
+              />
               <PostCommentsCard residenceId={residenceId} postId={postId} />
             </div>
           </div>
+        </>
       )}
 
-      {/* Copie hors-écran dédiée à l'export PDF - la mise en page visible ne
-          bouge jamais (pas de carrousel qui "casse" pendant l'export) ; seule
-          cette copie affiche les photos en liste, capturée par html2canvas
-          puis démontée une fois l'export terminé. */}
+      {/* Copie hors-écran dédiée à l'export PDF, capturée par html2canvas
+          puis démontée une fois l'export terminé : la mise en page visible
+          ne bouge jamais. */}
       {exportingPdf && sinistre && (
         <div
           ref={reportRef}
@@ -548,8 +491,7 @@ export default function SinistreDetailPage() {
               <CardContent className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                 <div className="flex flex-col gap-3">
                   <div>
-                    <span className="text-muted-foreground">N° ticket : </span>
-                    #{sinistre.id.slice(-6).toUpperCase()}
+                    <span className="text-muted-foreground">N° ticket : </span>#{sinistre.id.slice(-6).toUpperCase()}
                   </div>
                   <div>
                     <span className="text-muted-foreground">Résidence : </span>
@@ -581,42 +523,33 @@ export default function SinistreDetailPage() {
                   {sinistre.archived && <span className="text-muted-foreground">Archivé</span>}
                 </div>
 
-                {sinistre.interventionDate && (
+                {progress?.eventDate && (
                   <div className="col-span-2 border-t pt-3">
                     <span className="text-muted-foreground">Date d'intervention : </span>
-                    {sinistre.interventionDate.toLocaleDateString("fr-FR")}{" "}
-                    {sinistre.interventionDate.toLocaleTimeString("fr-FR", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
+                    {progress.eventDate.toLocaleDateString("fr-FR")}{" "}
+                    {progress.eventDate.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
                   </div>
                 )}
               </CardContent>
             </Card>
 
-            <div data-pdf-block>
-              <DeclarantCard
-                title="Déclarant"
-                uid={sinistre.user}
-                residenceId={residenceId}
-                description={sinistre.description}
-              />
-            </div>
-
-            {signalements.map((signalement, i) => (
-              <div key={signalement.id} data-pdf-block>
+            {items.map((item, i) => (
+              <div key={item.id} data-pdf-block>
                 <DeclarantCard
-                  title={`Déclarant ${i + 2}`}
-                  uid={signalement.user}
-                  residenceId={residenceId}
-                  description={signalement.description}
+                  title={i === 0 ? "Déclarant" : `Déclarant ${i + 1}`}
+                  declarant={declarants[item.user]}
+                  description={item.description}
                 />
               </div>
             ))}
 
-            {mediaItems.map((item) => (
-              <div key={item.key} data-pdf-block className="flex flex-col gap-1.5 rounded-[24px] border border-[oklch(93%_0.005_100)] bg-white p-4 shadow-[0_1px_2px_oklch(20%_0_0/0.03),0_14px_34px_-22px_oklch(20%_0_0/0.12)]">
-                <span className="text-sm font-medium">{item.label}</span>
+            {items.map((item, i) => (
+              <div
+                key={`media-${item.id}`}
+                data-pdf-block
+                className="flex flex-col gap-1.5 rounded-[24px] border border-[oklch(93%_0.005_100)] bg-white p-4 shadow-[0_1px_2px_oklch(20%_0_0/0.03),0_14px_34px_-22px_oklch(20%_0_0/0.12)]"
+              >
+                <span className="text-sm font-medium">{i === 0 ? "Déclaration principale" : `Déclaration ${i + 1}`}</span>
                 <SinistreMediaViewer pathImage={item.pathImage} className="aspect-video w-full rounded-lg" />
               </div>
             ))}
@@ -634,25 +567,48 @@ export default function SinistreDetailPage() {
             <DialogTitle>Déplacer ce ticket ?</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            Êtes-vous sûr de vouloir déplacer ce ticket ? Une fois confirmé, ce ticket sera
-            considéré comme déclaré.
+            Êtes-vous sûr de vouloir déplacer ce ticket ? Une fois confirmé, ce ticket sera considéré comme déclaré.
           </p>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPendingStatus(null)}>
               Annuler
             </Button>
-            <Button onClick={handleConfirmPendingStatus} className={PRIMARY_CTA_CLASS}>Confirmer</Button>
+            <Button onClick={handleConfirmPendingStatus} className={PRIMARY_CTA_CLASS}>
+              Confirmer
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {mission && (
+        <DevisDialog
+          missionId={mission.id}
+          devis={openDevis}
+          onOpenChange={(open) => !open && setOpenDevis(null)}
+        />
+      )}
+      {mission && progress?.finance?.factureNumero && (
+        <PaymentDialog
+          missionId={mission.id}
+          factureNumero={progress.finance.factureNumero}
+          open={paying}
+          onOpenChange={setPaying}
+        />
+      )}
+      <WriteToDeclarantDialog
+        residenceId={residenceId}
+        declarant={writeTo ? (declarants[writeTo.uid] ?? null) : null}
+        open={!!writeTo}
+        onOpenChange={(open) => !open && setWriteTo(null)}
+        defaultTopic={writeTo?.topic ?? ""}
+        defaultText={writeTo?.text ?? ""}
+      />
 
       <EventFormDialog
         open={schedulingIntervention}
         onOpenChange={setSchedulingIntervention}
         title="Mandater un prestataire"
-        residences={
-          residenceName ? [{ id: residenceId, name: residenceName, contactRefs, geranceRef, csmembers }] : []
-        }
+        residences={residenceName ? [{ id: residenceId, name: residenceName, contactRefs, geranceRef, csmembers }] : []}
         initialResidenceId={residenceId}
         lockResidence
         linkedSinistreId={postId}
@@ -683,64 +639,17 @@ export default function SinistreDetailPage() {
   )
 }
 
+// Déclarant dans l'export PDF.
 function DeclarantCard({
   title,
-  uid,
-  residenceId,
+  declarant,
   description,
 }: {
   title: string
-  uid: string
-  residenceId: string
+  declarant: SinistreDeclarant | undefined
   description: string
 }) {
-  const [declarant, setDeclarant] = useState<KonodalUser | null>(null)
-  const [lots, setLots] = useState<UserLot[]>([])
-  const [lotInfo, setLotInfo] = useState<{ refLot: string; batiment: string; lot: string } | null>(null)
-
-  useEffect(() => {
-    if (!uid) return
-    return subscribeToUser(uid, setDeclarant, (error) => {
-      // Compte supprimé ou hors du périmètre de l'agence (firestore.rules) :
-      // profil réduit s'il existe encore, sans message d'erreur.
-      if ((error as { code?: string }).code !== "permission-denied") {
-        toast.error("Impossible de charger le déclarant : " + error.message)
-        return
-      }
-      resolveUsersByUids([uid])
-        .then((users) => setDeclarant(users[0] ?? null))
-        .catch(() => setDeclarant(null))
-    })
-  }, [uid])
-
-  useEffect(() => {
-    if (!uid) return
-    return subscribeToUserLots(
-      uid,
-      setLots,
-      (error) => toast.error("Impossible de charger le lot du déclarant : " + error.message)
-    )
-  }, [uid])
-
-  const lot = lots.find((l) => l.residenceId === residenceId) ?? null
-
-  useEffect(() => {
-    setLotInfo(null)
-    if (!lot) return
-    // `lot.nameLot` n'est qu'un surnom optionnel choisi par le résident,
-    // souvent vide - refLot/batiment/lot identifient le lot sans ambiguïté et
-    // vivent sur le document résidence, cf. même pattern dans ResidentDetailPage.
-    getDoc(doc(db, "residences", residenceId, "lots", lot.id)).then((snap) => {
-      if (!snap.exists()) return
-      const data = snap.data()
-      setLotInfo({
-        refLot: (data.refLot as string) ?? "",
-        batiment: (data.batiment as string) ?? "",
-        lot: (data.lot as string) ?? "",
-      })
-    })
-  }, [residenceId, lot])
-
+  const u = declarant?.user
   return (
     <Card>
       <CardHeader>
@@ -749,31 +658,31 @@ function DeclarantCard({
       <CardContent className="grid gap-3 text-sm sm:grid-cols-2">
         <div>
           <span className="text-muted-foreground">Nom : </span>
-          {declarant?.surname || "—"}
+          {u?.surname || "—"}
         </div>
         <div>
           <span className="text-muted-foreground">Prénom : </span>
-          {declarant?.name || "—"}
+          {u?.name || "—"}
         </div>
         <div>
           <span className="text-muted-foreground">N° de lot : </span>
-          {lotInfo?.refLot || lot?.nameLot || "—"}
+          {declarant?.refLot || declarant?.lot?.nameLot || "—"}
         </div>
         <div>
           <span className="text-muted-foreground">Dénomination lot : </span>
-          {lotInfo?.batiment || lotInfo?.lot ? `${lotInfo.batiment}-${lotInfo.lot}` : "—"}
+          {declarant?.batiment || declarant?.lotNumber ? `${declarant.batiment}-${declarant.lotNumber}` : "—"}
         </div>
         <div>
           <span className="text-muted-foreground">Téléphone : </span>
-          {declarant?.phone || "—"}
+          {u?.phone || "—"}
         </div>
         <div>
           <span className="text-muted-foreground">Email : </span>
-          {declarant?.email || "—"}
+          {u?.email || "—"}
         </div>
         <div>
           <span className="text-muted-foreground">Statut résident : </span>
-          {lot?.statutResident || "—"}
+          {declarant?.lot?.statutResident || "—"}
         </div>
         <div className="flex flex-col sm:col-span-2">
           <span className="text-muted-foreground">Description :</span>

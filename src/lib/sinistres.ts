@@ -21,6 +21,13 @@ function toDateOrNull(value: unknown): Date | null {
     : null
 }
 
+// Chaîne dans l'app (Post.locationElement) ; une liste écrite par un script
+// (données de démo) devient « A, B ».
+function asText(value: unknown): string {
+  if (Array.isArray(value)) return value.filter((v) => typeof v === "string").join(", ")
+  return typeof value === "string" ? value : ""
+}
+
 // Les champs date (creationDate/declaredDate/closedDate) vivent sous une
 // sous-clé `dates` côté app (Post.toMap()/fromMap(),
 // konodal_app/lib/models/pages_models/post.dart), sous ces noms depuis
@@ -41,8 +48,8 @@ function toSinistre(residenceId: string, d: DocumentSnapshot<DocumentData>): Sin
     priority: (data.priority as SinistrePriority) ?? "normale",
     pathImage: (data.pathImage as string) ?? "",
     isVideo: (data.isVideo as boolean) ?? false,
-    locationElement: (location.locationElements as string) ?? "",
-    locationFloor: (location.locationFloor as string) ?? "",
+    locationElement: asText(location.locationElements),
+    locationFloor: asText(location.locationFloor),
     creationDate: toDateOrNull(dates.creationDate ?? dates.timeStamp),
     declaredDate: toDateOrNull(dates.declaredDate),
     closedDate: toDateOrNull(dates.closedDate ?? dates.dateClosed),
@@ -50,6 +57,7 @@ function toSinistre(residenceId: string, d: DocumentSnapshot<DocumentData>): Sin
     interventionDate: toDateOrNull(dates.interventionDate),
     archived: (data.archived as boolean) ?? false,
     user: (data.user as string) ?? "",
+    hideUser: data.hideUser === true,
   }
 }
 

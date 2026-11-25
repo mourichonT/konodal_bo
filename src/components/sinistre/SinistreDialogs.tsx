@@ -1,0 +1,323 @@
+import { useEffect, useState, type FormEvent } from "react"
+import { toast } from "sonner"
+import { CheckCircle2, XCircle } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { writeToResident } from "@/lib/messages"
+import { decideProDevis, setProFactureStatut, todayParis, type ProDevis } from "@/lib/proAccounts"
+import { euros } from "@/lib/sinistreProgress"
+import { PRIMARY_CTA_CLASS } from "@/lib/utils"
+import { declarantName, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
+
+export const TEXTAREA_CLASS =
+  "w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+
+// Devis transmis par l'entreprise : lignes, totaux, accepter ou refuser.
+export function DevisDialog({
+  missionId,
+  devis,
+  onOpenChange,
+}: {
+  missionId: string
+  devis: ProDevis | null
+  onOpenChange: (open: boolean) => void
+}) {
+  const [refusing, setRefusing] = useState(false)
+  const [reason, setReason] = useState("")
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    setRefusing(false)
+    setReason("")
+  }, [devis?.id])
+
+  async function decide(accept: boolean) {
+    if (!devis) return
+    if (!accept && !reason.trim()) {
+      toast.error("Indiquez le motif du refus")
+      return
+    }
+    setBusy(true)
+    try {
+      await decideProDevis(missionId, devis.id, accept, reason.trim())
+      toast.success(accept ? "Devis accepté" : "Devis refusé")
+      onOpenChange(false)
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open={!!devis} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl">
+        {devis && (
+          <div className="flex max-h-[calc(100vh-3rem)] min-w-0 flex-col gap-4">
+            <DialogHeader className="pb-4">
+              <DialogTitle>
+                Devis {devis.numero} · {euros(devis.totalTTC)} TTC
+              </DialogTitle>
+            </DialogHeader>
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-4 pl-[5px] text-sm">
+              {devis.objet && <p className="font-medium">{devis.objet}</p>}
+              <table className="w-full text-left">
+                <thead className="text-xs text-muted-foreground">
+                  <tr className="border-b">
+                    <th className="py-1.5 font-medium">Désignation</th>
+                    <th className="py-1.5 text-right font-medium">Qté</th>
+                    <th className="py-1.5 text-right font-medium">PU HT</th>
+                    <th className="py-1.5 text-right font-medium">TVA</th>
+                    <th className="py-1.5 text-right font-medium">Total HT</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {devis.lignes.map((l, i) => (
+                    <tr key={i} className="border-b last:border-0">
+                      <td className="py-1.5 pr-2">{l.designation}</td>
+                      <td className="py-1.5 text-right whitespace-nowrap">
+                        {l.qte} {l.unite}
+                      </td>
+                      <td className="py-1.5 text-right whitespace-nowrap">{euros(l.puHT)}</td>
+                      <td className="py-1.5 text-right whitespace-nowrap">{String(l.tva).replace(".", ",")} %</td>
+                      <td className="py-1.5 text-right whitespace-nowrap">{euros(l.totalHT)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="flex flex-col items-end gap-0.5">
+                <span>Total HT {euros(devis.totalHT)}</span>
+                {Object.entries(devis.tva).map(([rate, amount]) => (
+                  <span key={rate} className="text-muted-foreground">
+                    TVA {rate.replace(".", ",")} % {euros(amount)}
+                  </span>
+                ))}
+                <span className="font-semibold">Total TTC {euros(devis.totalTTC)}</span>
+              </div>
+              {devis.statut === "refuse" && devis.refusalReason && (
+                <p className="text-muted-foreground">Refusé : {devis.refusalReason}</p>
+              )}
+              {refusing && (
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="devis-refus">Motif du refus (envoyé à l'entreprise)</Label>
+                  <textarea
+                    id="devis-refus"
+                    rows={3}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    className={TEXTAREA_CLASS}
+                  />
+                </div>
+              )}
+            </div>
+            {devis.statut === "envoye" && (
+              <DialogFooter>
+                {refusing ? (
+                  <>
+                    <Button variant="outline" disabled={busy} onClick={() => setRefusing(false)}>
+                      Retour
+                    </Button>
+                    <Button variant="destructive" disabled={busy || !reason.trim()} onClick={() => decide(false)}>
+                      <XCircle />
+                      Refuser le devis
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button variant="outline" disabled={busy} onClick={() => setRefusing(true)}>
+                      Refuser
+                    </Button>
+                    <Button className={PRIMARY_CTA_CLASS} disabled={busy} onClick={() => decide(true)}>
+                      <CheckCircle2 />
+                      Accepter le devis
+                    </Button>
+                  </>
+                )}
+              </DialogFooter>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// « Marquer payée » : date du règlement (aujourd'hui par défaut). Le serveur
+// refuse une date future ou antérieure à la facture, avec son motif.
+export function PaymentDialog({
+  missionId,
+  factureNumero,
+  open,
+  onOpenChange,
+}: {
+  missionId: string
+  factureNumero: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const [date, setDate] = useState(todayParis())
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (open) setDate(todayParis())
+  }, [open])
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      await setProFactureStatut(missionId, "payee", date)
+      toast.success("Règlement enregistré")
+      onOpenChange(false)
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={submit} className="flex max-h-[calc(100vh-3rem)] min-w-0 flex-col gap-4">
+          <DialogHeader className="pb-4">
+            <DialogTitle>Règlement de la facture {factureNumero}</DialogTitle>
+          </DialogHeader>
+          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-x-hidden overflow-y-auto pr-4 pl-[5px]">
+            <Label htmlFor="paid-on">Réglée le</Label>
+            <Input
+              id="paid-on"
+              type="date"
+              value={date}
+              max={todayParis()}
+              required
+              onChange={(e) => setDate(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              L'entreprise est prévenue et peut corriger la date si l'encaissement diffère.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+              Annuler
+            </Button>
+            <Button type="submit" className={PRIMARY_CTA_CLASS} disabled={busy || !date}>
+              Enregistrer le règlement
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// « Écrire » / « Prévenir le résident » : message dans l'app (onglet « Mon
+// syndic », write_to_resident) pour le propriétaire du lot ; un locataire
+// n'a pas cet onglet : son adresse mail.
+export function WriteToDeclarantDialog({
+  residenceId,
+  declarant,
+  open,
+  onOpenChange,
+  defaultTopic,
+  defaultText,
+}: {
+  residenceId: string
+  declarant: SinistreDeclarant | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  defaultTopic: string
+  defaultText: string
+}) {
+  const [topic, setTopic] = useState(defaultTopic)
+  const [text, setText] = useState(defaultText)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setTopic(defaultTopic)
+    setText(defaultText)
+  }, [open, defaultTopic, defaultText])
+
+  const name = declarantName(declarant ?? undefined) || "le résident"
+  const email = declarant?.user?.email ?? ""
+  const isOwner = (declarant?.lot?.statutResident ?? "").toLowerCase().startsWith("propri")
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (!declarant?.user || !topic.trim() || !text.trim()) return
+    if (!isOwner || !declarant.lot) {
+      window.location.href = `mailto:${email}?subject=${encodeURIComponent(topic.trim())}&body=${encodeURIComponent(text.trim())}`
+      onOpenChange(false)
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await writeToResident({
+        residenceId,
+        lotId: declarant.lot.id,
+        residentUid: declarant.user.uid,
+        topic: topic.trim(),
+        text: text.trim(),
+      })
+      toast.success(
+        result.copied ? `Message envoyé à ${name} (copie à ${result.copyTo})` : `Message envoyé à ${name}`
+      )
+      onOpenChange(false)
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <form onSubmit={submit} className="flex max-h-[calc(100vh-3rem)] min-w-0 flex-col gap-4">
+          <DialogHeader className="pb-4">
+            <DialogTitle>Écrire à {name}</DialogTitle>
+          </DialogHeader>
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-4 pl-[5px]">
+            <p className="text-xs text-muted-foreground">
+              {isOwner
+                ? "Le message arrive dans l'app du résident (onglet « Mon syndic »), qui peut y répondre. Copie à votre adresse."
+                : email
+                  ? `Locataire : le message s'ouvre dans votre messagerie, adressé à ${email}.`
+                  : "Ce résident n'a pas d'adresse mail connue."}
+            </p>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="write-topic">Objet</Label>
+              <Input id="write-topic" value={topic} onChange={(e) => setTopic(e.target.value)} required />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="write-text">Message</Label>
+              <textarea
+                id="write-text"
+                rows={6}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                className={TEXTAREA_CLASS}
+                required
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+              Annuler
+            </Button>
+            <Button
+              type="submit"
+              className={PRIMARY_CTA_CLASS}
+              disabled={busy || !topic.trim() || !text.trim() || (!isOwner && !email)}
+            >
+              {isOwner ? "Envoyer" : "Ouvrir dans la messagerie"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
