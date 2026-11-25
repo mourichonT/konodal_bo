@@ -5,11 +5,14 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { writeToResident } from "@/lib/messages"
+import { writeToResident, type DevisAvis } from "@/lib/messages"
 import { decideProDevis, setProFactureStatut, todayParis, type ProDevis } from "@/lib/proAccounts"
 import { euros } from "@/lib/sinistreProgress"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { declarantBuilding, declarantName, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
+
+const dateTime = (d: Date) =>
+  `${d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })} à ${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`
 
 export const TEXTAREA_CLASS =
   "w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
@@ -23,12 +26,15 @@ export function DevisDialog({
   onOpenChange,
   onShareCs,
   shareCsDisabledReason,
+  avisCs = [],
 }: {
   missionId: string
   devis: ProDevis | null
   onOpenChange: (open: boolean) => void
   onShareCs?: () => void
   shareCsDisabledReason?: string | null
+  // Avis des membres du CS à qui ce devis a été transmis, avec leur nom.
+  avisCs?: (DevisAvis & { name: string })[]
 }) {
   const [refusing, setRefusing] = useState(false)
   const [reason, setReason] = useState("")
@@ -102,6 +108,42 @@ export function DevisDialog({
                 ))}
                 <span className="font-semibold">Total TTC {euros(devis.totalTTC)}</span>
               </div>
+              {avisCs.length > 0 && (
+                <div className="flex flex-col gap-2 rounded-xl border px-3 py-2.5">
+                  <span className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                    Avis du conseil syndical
+                  </span>
+                  <ul className="flex flex-col gap-2">
+                    {avisCs.map((a) => (
+                      <li key={a.uid} className="flex flex-col gap-0.5">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">{a.name}</span>
+                          <span
+                            className={cn(
+                              "rounded-md px-1.5 py-0.5 text-[11px] font-semibold",
+                              a.avis === "favorable"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : a.avis === "defavorable"
+                                  ? "bg-red-100 text-red-800"
+                                  : "bg-muted text-muted-foreground"
+                            )}
+                          >
+                            {a.avis === "favorable" ? "Favorable" : a.avis === "defavorable" ? "Défavorable" : "En attente"}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {a.answeredAt
+                              ? `le ${dateTime(a.answeredAt)}`
+                              : a.sentAt
+                                ? `transmis le ${dateTime(a.sentAt)}`
+                                : ""}
+                          </span>
+                        </span>
+                        {a.comment && <span className="whitespace-pre-line text-muted-foreground">« {a.comment} »</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {devis.statut === "refuse" && devis.refusalReason && (
                 <p className="text-muted-foreground">Refusé : {devis.refusalReason}</p>
               )}
@@ -232,11 +274,13 @@ export function PaymentDialog({
 }
 
 // « Écrire » / « Prévenir le résident » : message dans l'app (onglet « Mon
-// syndic », write_to_resident) pour le propriétaire du lot ; un locataire
-// n'a pas cet onglet : son adresse mail.
+// syndic », write_to_resident) pour le propriétaire du lot, écrit par le
+// syndic de la résidence ; un locataire n'a pas cet onglet, et un autre
+// compte (superAdmin) ne peut pas écrire au nom du syndic : son adresse mail.
 export function WriteToDeclarantDialog({
   residenceId,
   declarant,
+  canWriteInApp,
   open,
   onOpenChange,
   defaultTopic,
@@ -244,6 +288,7 @@ export function WriteToDeclarantDialog({
 }: {
   residenceId: string
   declarant: SinistreDeclarant | null
+  canWriteInApp: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   defaultTopic: string
@@ -262,11 +307,12 @@ export function WriteToDeclarantDialog({
   const name = declarantName(declarant ?? undefined) || "le résident"
   const email = declarant?.user?.email ?? ""
   const isOwner = (declarant?.lot?.statutResident ?? "").toLowerCase().startsWith("propri")
+  const inApp = isOwner && canWriteInApp
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (!declarant?.user || !topic.trim() || !text.trim()) return
-    if (!isOwner || !declarant.lot) {
+    if (!inApp || !declarant.lot) {
       window.location.href = `mailto:${email}?subject=${encodeURIComponent(topic.trim())}&body=${encodeURIComponent(text.trim())}`
       onOpenChange(false)
       return
@@ -300,11 +346,13 @@ export function WriteToDeclarantDialog({
           </DialogHeader>
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-4 pl-[5px]">
             <p className="text-xs text-muted-foreground">
-              {isOwner
+              {inApp
                 ? "Le message arrive dans l'app du résident (onglet « Mon syndic »), qui peut y répondre. Copie à votre adresse."
-                : email
-                  ? `Locataire : le message s'ouvre dans votre messagerie, adressé à ${email}.`
-                  : "Ce résident n'a pas d'adresse mail connue."}
+                : !email
+                  ? "Ce résident n'a pas d'adresse mail connue."
+                  : isOwner
+                    ? `Seul le syndic de la résidence écrit dans l'app : le message s'ouvre dans votre messagerie, adressé à ${email}.`
+                    : `Locataire : le message s'ouvre dans votre messagerie, adressé à ${email}.`}
             </p>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="write-topic">Objet</Label>
@@ -329,9 +377,9 @@ export function WriteToDeclarantDialog({
             <Button
               type="submit"
               className={PRIMARY_CTA_CLASS}
-              disabled={busy || !topic.trim() || !text.trim() || (!isOwner && !email)}
+              disabled={busy || !topic.trim() || !text.trim() || (!inApp && !email)}
             >
-              {isOwner ? "Envoyer" : "Ouvrir dans la messagerie"}
+              {inApp ? "Envoyer" : "Ouvrir dans la messagerie"}
             </Button>
           </DialogFooter>
         </form>
@@ -381,7 +429,7 @@ function csShareText(devis: ProDevis, entreprise: string, sinistreTitle: string,
     totals,
     ...(devis.validiteJours ? [`Devis valable ${devis.validiteJours} jours.`] : []),
     "",
-    `Pouvez-vous me donner votre avis en répondant à ce message avant le ${answerBy} ?`,
+    `Merci de me donner votre avis avant le ${answerBy} : boutons « Favorable » ou « Défavorable » sous ce message (commentaire facultatif), ou réponse à ce message.`,
     "",
     "Cordialement,",
   ]
@@ -404,6 +452,7 @@ function csShareText(devis: ProDevis, entreprise: string, sinistreTitle: string,
 // ses réponses reviennent dans la page Messages et la boîte de l'agent.
 export function CsShareDialog({
   residenceId,
+  missionId,
   devis,
   entreprise,
   sinistreTitle,
@@ -412,6 +461,7 @@ export function CsShareDialog({
   onOpenChange,
 }: {
   residenceId: string
+  missionId: string
   devis: ProDevis | null
   entreprise: string
   sinistreTitle: string
@@ -453,7 +503,7 @@ export function CsShareDialog({
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!targets.length || !topic.trim() || !text.trim()) return
+    if (!devis || !targets.length || !topic.trim() || !text.trim()) return
     setBusy(true)
     const results = await Promise.allSettled(
       targets.map((m) =>
@@ -463,6 +513,7 @@ export function CsShareDialog({
           residentUid: m.uid,
           topic: topic.trim(),
           text: text.trim(),
+          devisAvis: { missionId, devisId: devis.id },
         })
       )
     )
@@ -474,7 +525,7 @@ export function CsShareDialog({
     })
     if (sent.length) {
       toast.success(
-        `Devis envoyé à ${sent.length} membre${sent.length > 1 ? "s" : ""} du CS. Leurs réponses arriveront dans Messages.`
+        `Devis transmis à ${sent.length} membre${sent.length > 1 ? "s" : ""} du CS. Leurs avis s'afficheront sur le devis.`
       )
     }
     if (failed.length) {
@@ -496,8 +547,9 @@ export function CsShareDialog({
           </DialogHeader>
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-4 pl-[5px] text-sm">
             <p className="text-xs text-muted-foreground">
-              Chaque membre reçoit le message dans son app (onglet « Mon syndic »), avec une notification, et peut y
-              répondre. Les réponses arrivent dans Messages, avec une copie à votre adresse.
+              Chaque membre reçoit le message dans son app (onglet « Mon syndic »), avec une notification, et donne son
+              avis avec les boutons Favorable / Défavorable. Les avis s'affichent sur le devis, avec une copie à votre
+              adresse.
             </p>
             <div className="flex flex-col gap-1.5">
               <Label>Membres du conseil syndical</Label>

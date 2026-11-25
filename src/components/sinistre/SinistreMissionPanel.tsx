@@ -12,7 +12,7 @@ import {
   type ProDevis,
   type ProMission,
 } from "@/lib/proAccounts"
-import { devisSummary, euros } from "@/lib/sinistreProgress"
+import { csAvisFor, csAvisSummary, devisSummary, euros } from "@/lib/sinistreProgress"
 import type { MissionDetail } from "@/hooks/useMissionDetails"
 
 const ACTIVE = new Set(["proposee", "acceptee", "planifiee"])
@@ -187,6 +187,7 @@ export function SinistreMissionPanel({
                     key={d.id}
                     title={`Devis ${d.numero}`}
                     detail={devisSummary(d)}
+                    note={csAvisSummary(csAvisFor(detail, d.id))}
                     amount={euros(d.totalTTC)}
                     pill={
                       <Pill tone={d.statut === "envoye" ? "amber" : d.statut === "accepte" ? "green" : "slate"}>
@@ -280,10 +281,12 @@ function PieceRow({
   pill,
   action,
   secondary,
+  note,
   cancelled,
 }: {
   title: string
   detail: string
+  note?: string
   amount: string
   pill: ReactNode
   action: { label: string; onClick: () => void }
@@ -298,6 +301,7 @@ function PieceRow({
       <span className="flex min-w-0 flex-col">
         <span className={cn("font-semibold", cancelled && "text-muted-foreground line-through")}>{title}</span>
         <span className="text-xs text-muted-foreground">{detail}</span>
+        {note && <span className="pt-0.5 text-xs font-medium text-foreground">{note}</span>}
         {secondary && (
           <button
             type="button"

@@ -1,7 +1,28 @@
 import type { MissionDetail } from "@/hooks/useMissionDetails"
 import { declarantBuilding, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
 import type { ProDevis, ProMission, ProMissionFinance } from "@/lib/proAccounts"
+import { latestAvisByMember, type DevisAvis } from "@/lib/messages"
 import type { Sinistre } from "@/types/sinistre"
+
+// Avis du CS sur un devis : la dernière demande de chaque membre.
+export function csAvisFor(detail: MissionDetail | undefined, devisId: string): DevisAvis[] {
+  return latestAvisByMember((detail?.avisCs ?? []).filter((a) => a.devisId === devisId))
+}
+
+// « Avis du CS : 2 favorables · 1 défavorable · 1 en attente » ; vide si le
+// devis n'a pas été transmis au CS.
+export function csAvisSummary(list: DevisAvis[]): string {
+  if (!list.length) return ""
+  const favorable = list.filter((a) => a.avis === "favorable").length
+  const defavorable = list.filter((a) => a.avis === "defavorable").length
+  const pending = list.length - favorable - defavorable
+  const parts = [
+    favorable ? `${favorable} favorable${favorable > 1 ? "s" : ""}` : "",
+    defavorable ? `${defavorable} défavorable${defavorable > 1 ? "s" : ""}` : "",
+    pending ? `${pending} en attente` : "",
+  ].filter(Boolean)
+  return `Avis du CS : ${parts.join(" · ")}`
+}
 
 // Avancement d'un sinistre (maquette « Sinistre Detail BO », étapes 1 à 6) :
 // statut du ticket, mission en cours (Konodal Pro ou lien), devis et facture.

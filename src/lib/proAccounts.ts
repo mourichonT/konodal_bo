@@ -141,6 +141,10 @@ export type ProMission = {
   acceptedAt: Date | null
   createdAt: Date | null
   updatedAt: Date | null
+  // Technicien assigné et discussion de groupe du sinistre qu'il a ouverte
+  // avec le CS désigné et le syndic (pro_cs_group_message).
+  assigneeUid: string
+  csGroupId: string
 }
 
 // En attente de réponse et dans le délai : bloque toute autre demande sur
@@ -197,6 +201,8 @@ function toProMission(d: QueryDocumentSnapshot<DocumentData>): ProMission {
     acceptedAt: data.acceptedAt?.toDate?.() ?? null,
     createdAt: data.createdAt?.toDate?.() ?? null,
     updatedAt: data.updatedAt?.toDate?.() ?? null,
+    assigneeUid: (data.assigneeUid as string) ?? "",
+    csGroupId: (data.csGroupId as string) ?? "",
   }
 }
 

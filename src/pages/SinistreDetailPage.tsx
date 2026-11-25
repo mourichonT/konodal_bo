@@ -13,6 +13,8 @@ import { SinistrePriorityIcon } from "@/components/SinistrePriorityIcon"
 import { CsShareDialog, DevisDialog, PaymentDialog, WriteToDeclarantDialog } from "@/components/sinistre/SinistreDialogs"
 import { SinistreHistoryCard } from "@/components/sinistre/SinistreHistoryCard"
 import { SinistreInfoCard } from "@/components/sinistre/SinistreInfoCard"
+import { SinistreMessagesCard } from "@/components/sinistre/SinistreMessagesCard"
+import { SinistreGroupCard } from "@/components/sinistre/SinistreGroupCard"
 import { SinistreMissionPanel } from "@/components/sinistre/SinistreMissionPanel"
 import { SinistreSignalementsCard } from "@/components/sinistre/SinistreSignalementsCard"
 import { SinistreStageBadge, SinistreStepper } from "@/components/sinistre/SinistreStepper"
@@ -38,9 +40,10 @@ import {
   updateSinistrePriority,
   updateSinistreStatut,
 } from "@/lib/sinistres"
-import { sinistreBuildings, sinistreProgress } from "@/lib/sinistreProgress"
+import { csAvisFor, csAvisSummary, sinistreBuildings, sinistreProgress } from "@/lib/sinistreProgress"
 import { exportElementToPdf, waitForImagesToLoad } from "@/lib/exportPdf"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
+import { useAccountRole } from "@/hooks/useAccountRole"
 import { useAllSinistres } from "@/hooks/useAllSinistres"
 import { useMissionDetails } from "@/hooks/useMissionDetails"
 import { declarantName, useSinistreDeclarants, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
@@ -157,12 +160,31 @@ export default function SinistreDetailPage() {
   }, [residenceId, postId])
 
   const items = useMemo(() => (sinistre ? [sinistre, ...signalements] : []), [sinistre, signalements])
-  // Déclarants et membres du CS (destinataires de « Envoyer au CS ») : même
-  // résolution du compte et du lot dans la résidence.
-  const declarants = useSinistreDeclarants(residenceId ?? "", [...items.map((i) => i.user), ...(csmembers ?? [])])
-  const csMembers = (csmembers ?? []).map((uid) => ({ uid, declarant: declarants[uid] }))
-  const shareCsDisabledReason = csMembers.length ? null : "Aucun membre du CS dans cette résidence"
   const details = useMissionDetails(missions)
+  // Déclarants, membres du CS (destinataires de « Transmettre au CS ») et
+  // auteurs d'un avis sur un devis : même résolution du compte et du lot
+  // dans la résidence.
+  const avisUids = Object.values(details).flatMap((d) => d.avisCs.map((a) => a.uid))
+  const declarants = useSinistreDeclarants(residenceId ?? "", [
+    ...items.map((i) => i.user),
+    ...(csmembers ?? []),
+    ...avisUids,
+  ])
+  const csMembers = (csmembers ?? []).map((uid) => ({ uid, declarant: declarants[uid] }))
+  // Message dans l'app (write_to_resident) : agence ou agent du service
+  // syndic de la gérance de la résidence, même contrôle que le serveur ; le
+  // superAdmin consulte seulement (comme la page Messages).
+  const role = useAccountRole()
+  const isResidenceSyndic =
+    (role.isAgence || role.isAgent) &&
+    geranceRef?.serviceType === "serviceSyndic" &&
+    role.serviceType === "serviceSyndic" &&
+    role.geranceId === geranceRef.geranceId
+  const shareCsDisabledReason = !isResidenceSyndic
+    ? "Réservé au syndic de la résidence (agence ou agent de sa gérance)"
+    : csMembers.length
+      ? null
+      : "Aucun membre du CS dans cette résidence"
   const progress = useMemo(
     () => (sinistre ? sinistreProgress(sinistre, missions, details) : null),
     [sinistre, missions, details]
@@ -411,6 +433,9 @@ export default function SinistreDetailPage() {
                   onOpenDevis: () => setOpenDevis(progress.devisAValider),
                   onShareDevis: () => setSharingDevis(progress.devisAValider),
                   shareCsDisabledReason,
+                  csAvis: progress.devisAValider
+                    ? csAvisSummary(csAvisFor(mission ? details[mission.id] : undefined, progress.devisAValider.id))
+                    : "",
                   onAcceptDevis: () => {
                     if (mission && progress.devisAValider) {
                       void run(() => decideProDevis(mission.id, progress.devisAValider!.id, true), "Devis accepté")
@@ -442,6 +467,19 @@ export default function SinistreDetailPage() {
                 onShareDevis={setSharingDevis}
                 shareCsDisabledReason={shareCsDisabledReason}
               />
+
+              {mission?.canal === "pro" && (
+                <SinistreMessagesCard key={mission.id} mission={mission} detail={details[mission.id]} />
+              )}
+
+              {mission?.csGroupId && (
+                <SinistreGroupCard
+                  key={mission.csGroupId}
+                  residenceId={residenceId}
+                  mission={mission}
+                  csMemberIds={csmembers ?? []}
+                />
+              )}
 
               <SinistreSignalementsCard
                 key={progress.stage === "a_prendre" || progress.stage === "non_transmis" ? "ouvert" : "replie"}
@@ -599,11 +637,20 @@ export default function SinistreDetailPage() {
             setOpenDevis(null)
           }}
           shareCsDisabledReason={shareCsDisabledReason}
+          avisCs={
+            openDevis
+              ? csAvisFor(details[mission.id], openDevis.id).map((a) => ({
+                  ...a,
+                  name: declarantName(declarants[a.uid]) || "Membre du CS",
+                }))
+              : []
+          }
         />
       )}
-      {sinistre && (
+      {sinistre && mission && (
         <CsShareDialog
           residenceId={residenceId}
+          missionId={mission.id}
           devis={sharingDevis}
           entreprise={mission?.contactName || "L'entreprise"}
           sinistreTitle={sinistre.title || "Sans titre"}
@@ -623,6 +670,7 @@ export default function SinistreDetailPage() {
       <WriteToDeclarantDialog
         residenceId={residenceId}
         declarant={writeTo ? (declarants[writeTo.uid] ?? null) : null}
+        canWriteInApp={isResidenceSyndic}
         open={!!writeTo}
         onOpenChange={(open) => !open && setWriteTo(null)}
         defaultTopic={writeTo?.topic ?? ""}

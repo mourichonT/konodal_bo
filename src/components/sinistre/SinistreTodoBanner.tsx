@@ -27,6 +27,8 @@ export type BannerHandlers = {
   onOpenDevis: () => void
   onShareDevis: () => void
   shareCsDisabledReason: string | null
+  // Résumé des avis du CS sur le devis à valider (vide sans transmission).
+  csAvis: string
   onAcceptDevis: () => void
   onOpenFacture: () => void
   onBonAPayer: () => void
@@ -105,7 +107,7 @@ function bannerFor(s: Sinistre, p: SinistreProgress, h: BannerHandlers): Banner 
         tone: "todo",
         icon: ListChecks,
         title: `À faire : valider le devis ${d.numero}`,
-        text: `${d.objet || d.lignes[0]?.designation || "Devis"}, ${euros(d.totalTTC)} TTC. Une fois le devis accepté, l'entreprise planifie son passage.`,
+        text: `${d.objet || d.lignes[0]?.designation || "Devis"}, ${euros(d.totalTTC)} TTC. ${h.csAvis ? `${h.csAvis}. ` : ""}Une fois le devis accepté, l'entreprise planifie son passage.`,
         actions: [
           { label: "Voir le devis", onClick: h.onOpenDevis },
           {

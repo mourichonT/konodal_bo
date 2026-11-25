@@ -236,19 +236,87 @@ export async function replyToResidentMail(
 }
 
 // « Nouveau message » : le syndic écrit le premier à un résident
-// (write_to_resident) ; copie à l'adresse du compte qui écrit.
+// (write_to_resident) ; copie à l'adresse du compte qui écrit. devisAvis :
+// devis Konodal Pro soumis à l'avis d'un membre du CS (« Transmettre au
+// CS »), que l'app accompagne des boutons Favorable / Défavorable.
 export async function writeToResident(input: {
   residenceId: string
   lotId: string
   residentUid: string
   topic: string
   text: string
+  devisAvis?: { missionId: string; devisId: string }
 }): Promise<{ mailId: string; copied: boolean; copyTo: string }> {
   const call = httpsCallable<typeof input, { mailId: string; copied: boolean; copyTo: string }>(
     functions,
     "write_to_resident"
   )
   return (await call(input)).data
+}
+
+// Avis d'un membre du CS sur un devis : la demande (message du syndic
+// portant devisAvis) et sa réponse (answer_devis_avis), null tant qu'il n'a
+// pas répondu dans l'app.
+export type DevisAvis = {
+  mailId: string
+  uid: string
+  missionId: string
+  devisId: string
+  numero: string
+  sentAt: Date | null
+  sentBy: string
+  avis: "favorable" | "defavorable" | null
+  comment: string
+  answeredAt: Date | null
+}
+
+// Avis du CS sur les devis d'une mission, d'après les messages de la
+// résidence (l'avis n'est pas écrit sur le devis, que l'entreprise lit).
+export function subscribeToDevisAvis(
+  residenceId: string,
+  missionId: string,
+  onData: (avis: DevisAvis[]) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, "residences", residenceId, "mail"), where("devisAvis.missionId", "==", missionId)),
+    (snap) =>
+      onData(
+        snap.docs.map((d) => {
+          const data = d.data()
+          const request = (data.devisAvis ?? {}) as DocumentData
+          const answer = (request.answer ?? null) as DocumentData | null
+          return {
+            mailId: d.id,
+            uid: (data.residentUid as string) ?? "",
+            missionId: (request.missionId as string) ?? "",
+            devisId: (request.devisId as string) ?? "",
+            numero: (request.numero as string) ?? "",
+            sentAt: (data.startTime as Timestamp | undefined)?.toDate?.() ?? null,
+            sentBy: (data.repliedBy?.name as string) ?? "",
+            avis: answer?.avis === "favorable" || answer?.avis === "defavorable" ? answer.avis : null,
+            comment: (answer?.comment as string) ?? "",
+            answeredAt: (answer?.at as Timestamp | undefined)?.toDate?.() ?? null,
+          }
+        })
+      ),
+    onError
+  )
+}
+
+// Dernière demande par membre du CS (un devis renvoyé remplace l'ancienne
+// demande sans réponse ; une réponse déjà donnée reste la sienne).
+export function latestAvisByMember(list: DevisAvis[]): DevisAvis[] {
+  const byUid = new Map<string, DevisAvis>()
+  for (const item of list) {
+    const current = byUid.get(item.uid)
+    const better =
+      !current ||
+      (!!item.avis && !current.avis) ||
+      (!!item.avis === !!current.avis && (item.sentAt?.getTime() ?? 0) > (current.sentAt?.getTime() ?? 0))
+    if (better) byUid.set(item.uid, item)
+  }
+  return [...byUid.values()]
 }
 
 // Pastille « Messages » du menu : nombre de messages de résidents non lus

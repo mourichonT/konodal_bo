@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react"
-import { toast } from "sonner"
+import { useEffect, useMemo, useState } from "react"
 import {
   AlertTriangle,
   Calendar,
@@ -9,17 +8,17 @@ import {
   MessageSquare,
   Receipt,
   Send,
+  ThumbsDown,
+  ThumbsUp,
+  Users,
   XCircle,
   type LucideIcon,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { useAuth } from "@/lib/auth-context"
-import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
-import { markProMissionRead, sendProMessage, type ProMessageIcon, type ProMission } from "@/lib/proAccounts"
+import { cn } from "@/lib/utils"
+import { markProMissionRead, type ProMessageIcon, type ProMission } from "@/lib/proAccounts"
 import { declarantName, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
 import type { MissionDetail } from "@/hooks/useMissionDetails"
 import type { Sinistre } from "@/types/sinistre"
-import { TEXTAREA_CLASS } from "@/components/sinistre/SinistreDialogs"
 
 type Tone = "green" | "amber" | "blue" | "slate"
 type HistoryEvent = { key: string; at: Date; icon: LucideIcon; tone: Tone; text: string }
@@ -46,8 +45,9 @@ const stamp = (d: Date) =>
   `${d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })} · ${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`
 
 // Historique du sinistre, le plus récent en haut : déclarations, prise en
-// charge, demandes d'intervention et fil de la mission Konodal Pro
-// (événements et messages), avec l'envoi d'un message à l'entreprise.
+// charge, demandes d'intervention et événements de la mission Konodal Pro.
+// Les messages de la mission en cours sont dans SinistreMessagesCard ; ceux
+// des demandes précédentes restent ici.
 export function SinistreHistoryCard({
   sinistre,
   signalements,
@@ -63,12 +63,9 @@ export function SinistreHistoryCard({
   details: Record<string, MissionDetail>
   current: ProMission | null
 }) {
-  const { user } = useAuth()
   const [showAll, setShowAll] = useState(false)
-  const [text, setText] = useState("")
-  const [sending, setSending] = useState(false)
 
-  // Fil ouvert : messages de l'entreprise lus côté syndic.
+  // Fiche ouverte : messages de l'entreprise lus côté syndic.
   const unreadKey = missions
     .filter((m) => m.canal === "pro" && m.unreadSyndic > 0)
     .map((m) => m.id)
@@ -116,36 +113,49 @@ export function SinistreHistoryCard({
           list.push({ key: `ko-${m.id}`, at: m.updatedAt, icon: AlertTriangle, tone: "amber", text: `${who} a refusé la demande${m.refusalReason ? ` : ${m.refusalReason}` : ""}` })
         }
       }
+      // Devis transmis au CS (un envoi = tous les membres de la même minute)
+      // puis l'avis de chaque membre.
+      const sends = new Map<string, { at: Date; numero: string; count: number }>()
+      for (const a of details[m.id]?.avisCs ?? []) {
+        if (a.sentAt) {
+          const key = `${a.devisId}-${Math.floor(a.sentAt.getTime() / 60000)}`
+          const current = sends.get(key)
+          sends.set(key, { at: current?.at ?? a.sentAt, numero: a.numero, count: (current?.count ?? 0) + 1 })
+        }
+        if (a.avis && a.answeredAt) {
+          list.push({
+            key: `avis-${a.mailId}`,
+            at: a.answeredAt,
+            icon: a.avis === "favorable" ? ThumbsUp : ThumbsDown,
+            tone: a.avis === "favorable" ? "green" : "amber",
+            text: `Avis ${a.avis === "favorable" ? "favorable" : "défavorable"} de ${name(a.uid)} (CS) sur le devis ${a.numero}${a.comment ? ` : « ${a.comment} »` : ""}`,
+          })
+        }
+      }
+      for (const [key, s] of sends) {
+        list.push({
+          key: `cs-${key}`,
+          at: s.at,
+          icon: Users,
+          tone: "blue",
+          text: `Devis ${s.numero} transmis au CS (${s.count} membre${s.count > 1 ? "s" : ""})`,
+        })
+      }
       for (const msg of details[m.id]?.messages ?? []) {
         if (!msg.createdAt) continue
         if (msg.side === "system") {
           const look = MESSAGE_ICONS[msg.icon ?? "info"] ?? MESSAGE_ICONS.info
           list.push({ key: `msg-${msg.id}`, at: msg.createdAt, icon: look.icon, tone: look.tone, text: msg.text })
-        } else {
+        } else if (m.id !== current?.id) {
           const author = msg.authorName || (msg.side === "syndic" ? "Le syndic" : who)
           list.push({ key: `msg-${msg.id}`, at: msg.createdAt, icon: MessageSquare, tone: msg.side === "syndic" ? "green" : "blue", text: `${author} : « ${msg.text} »` })
         }
       }
     }
     return list.sort((a, b) => b.at.getTime() - a.at.getTime())
-  }, [sinistre, signalements, declarants, missions, details])
+  }, [sinistre, signalements, declarants, missions, details, current])
 
   const shown = showAll ? events : events.slice(0, VISIBLE)
-  const canWrite = current?.canal === "pro" && current.statut !== "annulee"
-
-  async function handleSend(e: FormEvent) {
-    e.preventDefault()
-    if (!user || !current || !text.trim()) return
-    setSending(true)
-    try {
-      await sendProMessage(current.id, user.uid, user.displayName || user.email || "Syndic", text.trim())
-      setText("")
-    } catch (err) {
-      toast.error((err as Error).message)
-    } finally {
-      setSending(false)
-    }
-  }
 
   return (
     <section className="rounded-[24px] border border-[oklch(93%_0.005_100)] bg-card px-5 py-4 shadow-[0_1px_2px_oklch(20%_0_0/0.03),0_14px_34px_-22px_oklch(20%_0_0/0.12)]">
@@ -177,27 +187,6 @@ export function SinistreHistoryCard({
             ? "Masquer les événements précédents"
             : `Voir les ${events.length - VISIBLE} événement${events.length - VISIBLE > 1 ? "s" : ""} précédent${events.length - VISIBLE > 1 ? "s" : ""}`}
         </button>
-      )}
-      {canWrite && (
-        <form onSubmit={handleSend} className="mt-4 flex items-end gap-3">
-          <textarea
-            rows={2}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault()
-                e.currentTarget.form?.requestSubmit()
-              }
-            }}
-            placeholder={`Écrire à ${current.contactName || "l'entreprise"}…`}
-            className={cn(TEXTAREA_CLASS, "min-h-14 flex-1 rounded-xl px-3 py-2")}
-          />
-          <Button type="submit" disabled={sending || !text.trim()} className={PRIMARY_CTA_CLASS}>
-            <Send />
-            Envoyer
-          </Button>
-        </form>
       )}
     </section>
   )
