@@ -69,6 +69,8 @@ export function SinistreMissionPanel({
   mandateDisabledReason,
   onMandate,
   onOpenDevis,
+  onShareDevis,
+  shareCsDisabledReason,
 }: {
   residenceId: string
   mission: ProMission | null
@@ -78,6 +80,8 @@ export function SinistreMissionPanel({
   mandateDisabledReason: string | null
   onMandate: () => void
   onOpenDevis: (devis: ProDevis) => void
+  onShareDevis: (devis: ProDevis) => void
+  shareCsDisabledReason: string | null
 }) {
   if (!mission && previous.length === 0) return null
 
@@ -190,6 +194,16 @@ export function SinistreMissionPanel({
                       </Pill>
                     }
                     action={{ label: "Voir le devis", onClick: () => onOpenDevis(d) }}
+                    secondary={
+                      d.statut === "refuse"
+                        ? undefined
+                        : {
+                            label: "Transmettre au CS",
+                            onClick: () => onShareDevis(d),
+                            disabled: !!shareCsDisabledReason,
+                            title: shareCsDisabledReason ?? "Demander l'avis des membres du conseil syndical",
+                          }
+                    }
                   />
                 ))}
                 {finance?.avoirs.map((a) => (
@@ -265,6 +279,7 @@ function PieceRow({
   amount,
   pill,
   action,
+  secondary,
   cancelled,
 }: {
   title: string
@@ -272,6 +287,7 @@ function PieceRow({
   amount: string
   pill: ReactNode
   action: { label: string; onClick: () => void }
+  secondary?: { label: string; onClick: () => void; disabled?: boolean; title?: string }
   cancelled?: boolean
 }) {
   return (
@@ -282,6 +298,17 @@ function PieceRow({
       <span className="flex min-w-0 flex-col">
         <span className={cn("font-semibold", cancelled && "text-muted-foreground line-through")}>{title}</span>
         <span className="text-xs text-muted-foreground">{detail}</span>
+        {secondary && (
+          <button
+            type="button"
+            onClick={secondary.onClick}
+            disabled={secondary.disabled}
+            title={secondary.title}
+            className="w-fit pt-0.5 text-xs font-semibold text-[oklch(42%_0.1_155)] hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline"
+          >
+            {secondary.label}
+          </button>
+        )}
       </span>
       <span className={cn("text-right font-bold whitespace-nowrap", cancelled && "text-muted-foreground line-through")}>
         {amount}

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { toast } from "sonner"
-import { CheckCircle2, XCircle } from "lucide-react"
+import { CheckCircle2, Send, Users, XCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -8,21 +8,27 @@ import { Label } from "@/components/ui/label"
 import { writeToResident } from "@/lib/messages"
 import { decideProDevis, setProFactureStatut, todayParis, type ProDevis } from "@/lib/proAccounts"
 import { euros } from "@/lib/sinistreProgress"
-import { PRIMARY_CTA_CLASS } from "@/lib/utils"
-import { declarantName, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
+import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
+import { declarantBuilding, declarantName, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
 
 export const TEXTAREA_CLASS =
   "w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
 
-// Devis transmis par l'entreprise : lignes, totaux, accepter ou refuser.
+// Devis transmis par l'entreprise : lignes, totaux, accepter ou refuser,
+// et « Envoyer au CS » (onShareCs) pour recueillir l'avis du conseil
+// syndical.
 export function DevisDialog({
   missionId,
   devis,
   onOpenChange,
+  onShareCs,
+  shareCsDisabledReason,
 }: {
   missionId: string
   devis: ProDevis | null
   onOpenChange: (open: boolean) => void
+  onShareCs?: () => void
+  shareCsDisabledReason?: string | null
 }) {
   const [refusing, setRefusing] = useState(false)
   const [reason, setReason] = useState("")
@@ -78,7 +84,7 @@ export function DevisDialog({
                     <tr key={i} className="border-b last:border-0">
                       <td className="py-1.5 pr-2">{l.designation}</td>
                       <td className="py-1.5 text-right whitespace-nowrap">
-                        {l.qte} {l.unite}
+                        {quantity(l.qte)} {l.unite}
                       </td>
                       <td className="py-1.5 text-right whitespace-nowrap">{euros(l.puHT)}</td>
                       <td className="py-1.5 text-right whitespace-nowrap">{String(l.tva).replace(".", ",")} %</td>
@@ -112,9 +118,21 @@ export function DevisDialog({
                 </div>
               )}
             </div>
-            {devis.statut === "envoye" && (
+            {(devis.statut === "envoye" || onShareCs) && (
               <DialogFooter>
-                {refusing ? (
+                {onShareCs && !refusing && (
+                  <Button
+                    variant="outline"
+                    className="sm:mr-auto"
+                    disabled={busy || !!shareCsDisabledReason}
+                    title={shareCsDisabledReason ?? "Demander l'avis des membres du conseil syndical"}
+                    onClick={onShareCs}
+                  >
+                    <Users />
+                    Transmettre au CS
+                  </Button>
+                )}
+                {devis.statut !== "envoye" ? null : refusing ? (
                   <>
                     <Button variant="outline" disabled={busy} onClick={() => setRefusing(false)}>
                       Retour
@@ -314,6 +332,244 @@ export function WriteToDeclarantDialog({
               disabled={busy || !topic.trim() || !text.trim() || (!isOwner && !email)}
             >
               {isOwner ? "Envoyer" : "Ouvrir dans la messagerie"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export type CsMember = { uid: string; declarant: SinistreDeclarant | undefined }
+
+const TOPIC_MAX = 120
+const TEXT_MAX = 5000
+
+// Propriétaire d'un lot de la résidence : seul cas où write_to_resident
+// accepte d'écrire (onglet « Mon syndic » de l'app).
+function csMemberBlocker(m: CsMember): string | null {
+  const d = m.declarant
+  if (!d) return "chargement…"
+  if (!d.lot) return "aucun lot dans la résidence"
+  if (!(d.lot.statutResident ?? "").toLowerCase().startsWith("propri")) return "locataire : pas d'onglet « Mon syndic »"
+  return null
+}
+
+const quantity = (value: number) => value.toLocaleString("fr-FR", { maximumFractionDigits: 2 })
+
+// Message prérempli : le devis recopié en texte (l'app l'affiche en texte
+// brut), sans dépasser la limite de write_to_resident.
+function csShareText(devis: ProDevis, entreprise: string, sinistreTitle: string, ticket: string): string {
+  const answerBy = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toLocaleDateString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+  })
+  const totals = [
+    `Total HT : ${euros(devis.totalHT)}`,
+    ...Object.entries(devis.tva).map(([rate, amount]) => `TVA ${rate.replace(".", ",")} % : ${euros(amount)}`),
+    `Total TTC : ${euros(devis.totalTTC)}`,
+  ].join(" · ")
+  const head = [
+    "Bonjour,",
+    "",
+    `${entreprise} nous a adressé le devis ${devis.numero} pour le sinistre « ${sinistreTitle} » (${ticket}).`,
+    ...(devis.objet ? [`Objet : ${devis.objet}`] : []),
+    "",
+  ]
+  const tail = [
+    "",
+    totals,
+    ...(devis.validiteJours ? [`Devis valable ${devis.validiteJours} jours.`] : []),
+    "",
+    `Pouvez-vous me donner votre avis en répondant à ce message avant le ${answerBy} ?`,
+    "",
+    "Cordialement,",
+  ]
+  const lines = devis.lignes.map(
+    (l) => `- ${l.designation} : ${quantity(l.qte)}${l.unite ? ` ${l.unite}` : ""} × ${euros(l.puHT)} HT`
+  )
+  // Devis très long : on coupe la liste des lignes plutôt que le message.
+  for (let kept = lines.length; kept >= 0; kept--) {
+    const shown =
+      kept < lines.length ? [...lines.slice(0, kept), `- … et ${lines.length - kept} autre(s) ligne(s)`] : lines
+    const text = [...head, ...shown, ...tail].join("\n")
+    if (text.length <= TEXT_MAX) return text
+  }
+  return [...head, ...tail].join("\n").slice(0, TEXT_MAX)
+}
+
+// « Envoyer au CS » : le devis recopié dans un message du syndic
+// (write_to_resident) à chaque membre du conseil syndical propriétaire. Il
+// arrive dans l'onglet « Mon syndic » de son app, avec une notification ;
+// ses réponses reviennent dans la page Messages et la boîte de l'agent.
+export function CsShareDialog({
+  residenceId,
+  devis,
+  entreprise,
+  sinistreTitle,
+  ticket,
+  members,
+  onOpenChange,
+}: {
+  residenceId: string
+  devis: ProDevis | null
+  entreprise: string
+  sinistreTitle: string
+  ticket: string
+  members: CsMember[]
+  onOpenChange: (open: boolean) => void
+}) {
+  const [topic, setTopic] = useState("")
+  const [text, setText] = useState("")
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const reachableKey = members
+    .filter((m) => !csMemberBlocker(m))
+    .map((m) => m.uid)
+    .join(",")
+
+  useEffect(() => {
+    if (!devis) return
+    setTopic(`Avis sur le devis ${devis.numero} – ${sinistreTitle}`.slice(0, TOPIC_MAX))
+    setText(csShareText(devis, entreprise, sinistreTitle, ticket))
+  }, [devis, entreprise, sinistreTitle, ticket])
+
+  // Tous les membres joignables cochés à l'ouverture, et dès que leur lot
+  // est connu.
+  useEffect(() => {
+    if (devis) setSelected(new Set(reachableKey.split(",").filter(Boolean)))
+  }, [devis, reachableKey])
+
+  const targets = members.filter((m) => selected.has(m.uid) && !csMemberBlocker(m))
+
+  function toggle(uid: string) {
+    setSelected((current) => {
+      const next = new Set(current)
+      if (next.has(uid)) next.delete(uid)
+      else next.add(uid)
+      return next
+    })
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (!targets.length || !topic.trim() || !text.trim()) return
+    setBusy(true)
+    const results = await Promise.allSettled(
+      targets.map((m) =>
+        writeToResident({
+          residenceId,
+          lotId: m.declarant!.lot!.id,
+          residentUid: m.uid,
+          topic: topic.trim(),
+          text: text.trim(),
+        })
+      )
+    )
+    setBusy(false)
+    const sent = targets.filter((_, i) => results[i].status === "fulfilled")
+    const failed = targets.flatMap((m, i) => {
+      const r = results[i]
+      return r.status === "rejected" ? [{ m, error: r.reason as Error }] : []
+    })
+    if (sent.length) {
+      toast.success(
+        `Devis envoyé à ${sent.length} membre${sent.length > 1 ? "s" : ""} du CS. Leurs réponses arriveront dans Messages.`
+      )
+    }
+    if (failed.length) {
+      toast.error(
+        failed.map(({ m, error }) => `${declarantName(m.declarant) || "Membre du CS"} : ${error.message}`).join("\n")
+      )
+      setSelected(new Set(failed.map(({ m }) => m.uid)))
+      return
+    }
+    onOpenChange(false)
+  }
+
+  return (
+    <Dialog open={!!devis} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl">
+        <form onSubmit={submit} className="flex max-h-[calc(100vh-3rem)] min-w-0 flex-col gap-4">
+          <DialogHeader className="pb-4">
+            <DialogTitle>Transmettre le devis {devis?.numero} au CS</DialogTitle>
+          </DialogHeader>
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-4 pl-[5px] text-sm">
+            <p className="text-xs text-muted-foreground">
+              Chaque membre reçoit le message dans son app (onglet « Mon syndic »), avec une notification, et peut y
+              répondre. Les réponses arrivent dans Messages, avec une copie à votre adresse.
+            </p>
+            <div className="flex flex-col gap-1.5">
+              <Label>Membres du conseil syndical</Label>
+              <ul className="flex flex-col rounded-lg border">
+                {members.map((m) => {
+                  const blocker = csMemberBlocker(m)
+                  const building = declarantBuilding(m.declarant)
+                  const lot = [m.declarant?.refLot ? `Lot ${m.declarant.refLot}` : "", building ? `Bât. ${building}` : ""]
+                    .filter(Boolean)
+                    .join(" · ")
+                  return (
+                    <li key={m.uid} className="border-b last:border-0">
+                      <label
+                        className={cn(
+                          "flex items-center gap-3 px-3 py-2",
+                          blocker ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-muted/40"
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          className="size-4 rounded border-input"
+                          checked={!blocker && selected.has(m.uid)}
+                          disabled={!!blocker || busy}
+                          onChange={() => toggle(m.uid)}
+                        />
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="font-medium">{declarantName(m.declarant) || "Membre du CS"}</span>
+                          <span className="text-xs text-muted-foreground">{blocker ?? lot}</span>
+                        </span>
+                      </label>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="cs-topic">Objet</Label>
+              <Input
+                id="cs-topic"
+                value={topic}
+                maxLength={TOPIC_MAX}
+                onChange={(e) => setTopic(e.target.value)}
+                required
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="cs-text">Message</Label>
+              <textarea
+                id="cs-text"
+                rows={14}
+                value={text}
+                maxLength={TEXT_MAX}
+                onChange={(e) => setText(e.target.value)}
+                className={TEXTAREA_CLASS}
+                required
+              />
+              <span className="self-end text-xs text-muted-foreground">
+                {text.length}/{TEXT_MAX}
+              </span>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+              Annuler
+            </Button>
+            <Button
+              type="submit"
+              className={PRIMARY_CTA_CLASS}
+              disabled={busy || !targets.length || !topic.trim() || !text.trim()}
+            >
+              <Send />
+              {targets.length > 1 ? `Envoyer aux ${targets.length} membres` : "Envoyer"}
             </Button>
           </DialogFooter>
         </form>

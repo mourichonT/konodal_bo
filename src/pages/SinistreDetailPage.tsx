@@ -10,7 +10,7 @@ import { EventFormDialog } from "@/components/EventFormDialog"
 import { PostCommentsCard } from "@/components/PostCommentsCard"
 import { SinistreMediaViewer } from "@/components/SinistreMediaViewer"
 import { SinistrePriorityIcon } from "@/components/SinistrePriorityIcon"
-import { DevisDialog, PaymentDialog, WriteToDeclarantDialog } from "@/components/sinistre/SinistreDialogs"
+import { CsShareDialog, DevisDialog, PaymentDialog, WriteToDeclarantDialog } from "@/components/sinistre/SinistreDialogs"
 import { SinistreHistoryCard } from "@/components/sinistre/SinistreHistoryCard"
 import { SinistreInfoCard } from "@/components/sinistre/SinistreInfoCard"
 import { SinistreMissionPanel } from "@/components/sinistre/SinistreMissionPanel"
@@ -59,8 +59,8 @@ const longDate = (d: Date) =>
 
 // Fiche sinistre (maquette « Sinistre Detail BO ») : frise d'avancement,
 // prochaine action, prestataire (devis et factures Konodal Pro),
-// signalements des résidents, historique ; informations et commentaires à
-// droite.
+// signalements des résidents (photos et vidéos puis la liste) ; informations,
+// historique et commentaires à droite.
 export default function SinistreDetailPage() {
   const { residenceId, postId } = useParams<{ residenceId: string; postId: string }>()
   const reportRef = useRef<HTMLDivElement>(null)
@@ -90,6 +90,8 @@ export default function SinistreDetailPage() {
   const [interventionEventId, setInterventionEventId] = useState<string | undefined>(undefined)
   const [exportingPdf, setExportingPdf] = useState(false)
   const [openDevis, setOpenDevis] = useState<ProDevis | null>(null)
+  // Devis soumis à l'avis du CS (« Envoyer au CS » de la modale du devis).
+  const [sharingDevis, setSharingDevis] = useState<ProDevis | null>(null)
   const [paying, setPaying] = useState(false)
   const [writeTo, setWriteTo] = useState<{ uid: string; topic: string; text: string } | null>(null)
 
@@ -155,7 +157,11 @@ export default function SinistreDetailPage() {
   }, [residenceId, postId])
 
   const items = useMemo(() => (sinistre ? [sinistre, ...signalements] : []), [sinistre, signalements])
-  const declarants = useSinistreDeclarants(residenceId ?? "", items.map((i) => i.user))
+  // Déclarants et membres du CS (destinataires de « Envoyer au CS ») : même
+  // résolution du compte et du lot dans la résidence.
+  const declarants = useSinistreDeclarants(residenceId ?? "", [...items.map((i) => i.user), ...(csmembers ?? [])])
+  const csMembers = (csmembers ?? []).map((uid) => ({ uid, declarant: declarants[uid] }))
+  const shareCsDisabledReason = csMembers.length ? null : "Aucun membre du CS dans cette résidence"
   const details = useMissionDetails(missions)
   const progress = useMemo(
     () => (sinistre ? sinistreProgress(sinistre, missions, details) : null),
@@ -389,7 +395,7 @@ export default function SinistreDetailPage() {
         <>
           <SinistreStepper steps={progress.steps} />
 
-          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(300px,380px)]">
+          <div className="grid items-start gap-6 lg:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-6">
               <SinistreTodoBanner
                 sinistre={sinistre}
@@ -403,6 +409,8 @@ export default function SinistreDetailPage() {
                   onMandate: () => setSchedulingIntervention(true),
                   onCancelDemand: () => void cancelDemand(),
                   onOpenDevis: () => setOpenDevis(progress.devisAValider),
+                  onShareDevis: () => setSharingDevis(progress.devisAValider),
+                  shareCsDisabledReason,
                   onAcceptDevis: () => {
                     if (mission && progress.devisAValider) {
                       void run(() => decideProDevis(mission.id, progress.devisAValider!.id, true), "Devis accepté")
@@ -431,6 +439,8 @@ export default function SinistreDetailPage() {
                 mandateDisabledReason={mandateDisabledReason}
                 onMandate={() => setSchedulingIntervention(true)}
                 onOpenDevis={setOpenDevis}
+                onShareDevis={setSharingDevis}
+                shareCsDisabledReason={shareCsDisabledReason}
               />
 
               <SinistreSignalementsCard
@@ -439,15 +449,6 @@ export default function SinistreDetailPage() {
                 declarants={declarants}
                 defaultOpen={progress.stage === "a_prendre" || progress.stage === "non_transmis"}
                 onWrite={writeToDeclarant}
-              />
-
-              <SinistreHistoryCard
-                sinistre={sinistre}
-                signalements={signalements}
-                declarants={declarants}
-                missions={missions}
-                details={details}
-                current={mission}
               />
             </div>
 
@@ -462,6 +463,14 @@ export default function SinistreDetailPage() {
                 updatingPriority={updatingPriority}
                 onStatusChange={handleStatusChange}
                 onPriorityChange={handlePriorityChange}
+              />
+              <SinistreHistoryCard
+                sinistre={sinistre}
+                signalements={signalements}
+                declarants={declarants}
+                missions={missions}
+                details={details}
+                current={mission}
               />
               <PostCommentsCard residenceId={residenceId} postId={postId} />
             </div>
@@ -585,6 +594,22 @@ export default function SinistreDetailPage() {
           missionId={mission.id}
           devis={openDevis}
           onOpenChange={(open) => !open && setOpenDevis(null)}
+          onShareCs={() => {
+            setSharingDevis(openDevis)
+            setOpenDevis(null)
+          }}
+          shareCsDisabledReason={shareCsDisabledReason}
+        />
+      )}
+      {sinistre && (
+        <CsShareDialog
+          residenceId={residenceId}
+          devis={sharingDevis}
+          entreprise={mission?.contactName || "L'entreprise"}
+          sinistreTitle={sinistre.title || "Sans titre"}
+          ticket={`#${sinistre.id.slice(-6).toUpperCase()}`}
+          members={csMembers}
+          onOpenChange={(open) => !open && setSharingDevis(null)}
         />
       )}
       {mission && progress?.finance?.factureNumero && (

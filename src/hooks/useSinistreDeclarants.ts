@@ -69,7 +69,11 @@ export function useSinistreDeclarants(residenceId: string, uids: string[]): Reco
             })
             .catch(() => undefined)
         },
-        () => undefined
+        () => undefined,
+        // Requête limitée à la résidence : la règle de lecture des lots
+        // d'un compte dépend de leur résidence (isProfessionnelResidence),
+        // une requête sur tous ses lots est refusée à l'agence et à l'agent.
+        [residenceId]
       ),
     ])
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe())

@@ -255,6 +255,7 @@ export type ProDevis = {
   totalHT: number
   tva: Record<string, number>
   totalTTC: number
+  validiteJours: number | null
   sentAt: Date | null
   refusalReason: string
 }
@@ -276,6 +277,7 @@ export function subscribeToMissionDevis(missionId: string, onData: (devis: ProDe
           totalHT: (x.totalHT as number) ?? 0,
           tva: (x.tva as Record<string, number>) ?? {},
           totalTTC: (x.totalTTC as number) ?? 0,
+          validiteJours: typeof x.validiteJours === "number" ? x.validiteJours : null,
           sentAt: x.sentAt?.toDate?.() ?? null,
           refusalReason: (x.refusalReason as string) ?? "",
         }

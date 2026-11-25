@@ -25,6 +25,8 @@ export type BannerHandlers = {
   onMandate: () => void
   onCancelDemand: () => void
   onOpenDevis: () => void
+  onShareDevis: () => void
+  shareCsDisabledReason: string | null
   onAcceptDevis: () => void
   onOpenFacture: () => void
   onBonAPayer: () => void
@@ -106,6 +108,12 @@ function bannerFor(s: Sinistre, p: SinistreProgress, h: BannerHandlers): Banner 
         text: `${d.objet || d.lignes[0]?.designation || "Devis"}, ${euros(d.totalTTC)} TTC. Une fois le devis accepté, l'entreprise planifie son passage.`,
         actions: [
           { label: "Voir le devis", onClick: h.onOpenDevis },
+          {
+            label: "Transmettre au CS",
+            onClick: h.onShareDevis,
+            disabled: !!h.shareCsDisabledReason,
+            title: h.shareCsDisabledReason ?? "Demander l'avis des membres du conseil syndical",
+          },
           { label: "Accepter le devis", primary: true, onClick: h.onAcceptDevis, disabled: h.busy },
         ],
       }
