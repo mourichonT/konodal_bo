@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
-import { Eye } from "lucide-react"
+import { Eye, Info } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   cancelProMission,
   missionStatusLine,
@@ -17,9 +16,10 @@ import {
 // mandater un autre prestataire.
 const RECENT_MS = 14 * 24 * 60 * 60 * 1000
 
-// Demandes d'intervention à suivre (page Interventions) : en attente de
-// réponse, refusées ou sans réponse. Une demande acceptée devient une
-// intervention de la liste et du calendrier, elle n'apparaît plus ici.
+// Demandes d'intervention à suivre (page Interventions, au-dessus du
+// calendrier) : en attente de réponse, refusées ou sans réponse. Bandeau
+// d'information : une demande acceptée devient une intervention de la liste
+// et du calendrier, elle n'apparaît plus ici.
 export function InterventionDemandsCard({ residences }: { residences: { id: string; name: string }[] }) {
   const [byResidence, setByResidence] = useState<Record<string, ProMission[]>>({})
   const residenceIds = residences.map((r) => r.id).join(",")
@@ -62,15 +62,29 @@ export function InterventionDemandsCard({ residences }: { residences: { id: stri
 
   if (demands.length === 0) return null
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Demandes d'intervention en cours</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3 text-sm">
+    <section className="flex flex-col gap-3 rounded-[20px] border border-sky-200 bg-sky-50 px-5 py-4 text-sm">
+      <header className="flex items-start gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white">
+          <Info className="size-5 text-sky-700" />
+        </span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-2">
+            <h2 className="p-0 text-base font-bold">Demandes d'intervention en cours</h2>
+            <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold tracking-wide text-sky-800 uppercase">
+              Pour information
+            </span>
+          </span>
+          <span className="text-muted-foreground">
+            Demandes envoyées aux prestataires, en attente de leur réponse. Une demande acceptée devient une
+            intervention du calendrier ci-dessous.
+          </span>
+        </div>
+      </header>
+      <div className="flex flex-col rounded-xl bg-white px-4">
         {demands.map((m) => (
           <div
             key={m.id}
-            className="flex flex-wrap items-start justify-between gap-3 border-b pb-3 last:border-0 last:pb-0"
+            className="flex flex-wrap items-start justify-between gap-3 border-b py-3 last:border-0"
           >
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="font-medium">
@@ -98,7 +112,12 @@ export function InterventionDemandsCard({ residences }: { residences: { id: stri
                 {PRO_MISSION_LABELS[m.statut] ?? m.statut}
               </Badge>
               {m.sinistreId && (
-                <Button size="sm" variant="outline" render={<Link to={`/sinistres/${m.residenceId}/${m.sinistreId}`} />}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  nativeButton={false}
+                  render={<Link to={`/sinistres/${m.residenceId}/${m.sinistreId}`} />}
+                >
                   <Eye />
                   Sinistre
                 </Button>
@@ -111,7 +130,7 @@ export function InterventionDemandsCard({ residences }: { residences: { id: stri
             </div>
           </div>
         ))}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

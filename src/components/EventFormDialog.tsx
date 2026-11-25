@@ -162,7 +162,7 @@ type EventFormDialogProps = {
 export function EventFormDialog({ open, onOpenChange, ...formProps }: EventFormDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-2xl">
         {open && <EventFormDialogContent {...formProps} onClose={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
@@ -313,6 +313,9 @@ function EventFormDialogContent({
   // d'intervention, comme avant.
   const selectedContact = residenceContacts.find((c) => c.name === prestaName)
   const demandMode = !initial && !!selectedContact
+  // Libellés du délai de réponse dès l'ouverture en création : un contact
+  // reçoit une demande, seule la gérance garde une date d'intervention.
+  const deadlineLabels = !initial && (!prestaName || !!selectedContact)
   useEffect(() => {
     if (!demandMode) return
     setEventDateOnly((current) => current || defaultDeadlineParts().dateOnly)
@@ -335,7 +338,7 @@ function EventFormDialogContent({
       return
     }
     if (!eventDateOnly) {
-      toast.error("Choisissez une date")
+      toast.error(deadlineLabels ? "Choisissez la date limite de réponse" : "Choisissez une date")
       return
     }
     if (!prestaName) {
@@ -536,11 +539,11 @@ function EventFormDialogContent({
               className={cn("grid grid-cols-2 gap-3", dateLockedReason && "pointer-events-none opacity-60")}
             >
               <div className="flex flex-col gap-2">
-                <Label htmlFor="event-date">{demandMode ? "Date limite de réponse" : "Date"}</Label>
+                <Label htmlFor="event-date">{deadlineLabels ? "Réponse au plus tard le" : "Date"}</Label>
                 <DateInput value={eventDateOnly} onChange={setEventDateOnly} className="w-full" />
               </div>
               <div className="flex flex-col gap-2">
-                <Label htmlFor="event-time">{demandMode ? "Heure limite de réponse" : "Heure (optionnel)"}</Label>
+                <Label htmlFor="event-time">{deadlineLabels ? "Heure maximum" : "Heure (optionnel)"}</Label>
                 <Input
                   id="event-time"
                   type="time"
@@ -551,12 +554,14 @@ function EventFormDialogContent({
                 />
               </div>
             </div>
-            {demandMode && (
+            {deadlineLabels && (
               <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900">
-                <span className="font-semibold">Ce n'est pas la date de l'intervention.</span> Le prestataire accepte
-                ou refuse avant cette date limite, puis choisit lui-même le jour et le créneau de son passage :
-                l'intervention apparaît alors dans l'application. Sans réponse dans ce délai, vous êtes prévenu et
-                pouvez en mandater un autre.
+                <span className="font-semibold">
+                  Date et heure maximum de réponse attendue du prestataire, avant d'en engager un autre.
+                </span>{" "}
+                Passé ce délai sans réponse, vous êtes prévenu et pouvez mandater un autre prestataire. Ce n'est pas
+                la date de l'intervention : s'il accepte, le prestataire choisit lui-même le jour de son passage, qui
+                apparaît alors dans l'application.
               </p>
             )}
             {dateLockedReason && <p className="text-xs text-muted-foreground">{dateLockedReason}</p>}
