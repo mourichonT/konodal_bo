@@ -13,7 +13,6 @@ import { SinistrePriorityIcon } from "@/components/SinistrePriorityIcon"
 import { CsShareDialog, DevisDialog, PaymentDialog, WriteToDeclarantDialog } from "@/components/sinistre/SinistreDialogs"
 import { SinistreHistoryCard } from "@/components/sinistre/SinistreHistoryCard"
 import { SinistreInfoCard } from "@/components/sinistre/SinistreInfoCard"
-import { SinistreMessagesCard } from "@/components/sinistre/SinistreMessagesCard"
 import { SinistreGroupCard } from "@/components/sinistre/SinistreGroupCard"
 import { SinistreMissionPanel } from "@/components/sinistre/SinistreMissionPanel"
 import { SinistreSignalementsCard } from "@/components/sinistre/SinistreSignalementsCard"
@@ -417,6 +416,8 @@ export default function SinistreDetailPage() {
         <>
           <SinistreStepper steps={progress.steps} />
 
+          <SinistreSignalementsCard items={items} declarants={declarants} onWrite={writeToDeclarant} />
+
           <div className="grid items-start gap-6 lg:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-6">
               <SinistreTodoBanner
@@ -468,26 +469,15 @@ export default function SinistreDetailPage() {
                 shareCsDisabledReason={shareCsDisabledReason}
               />
 
-              {mission?.canal === "pro" && (
-                <SinistreMessagesCard key={mission.id} mission={mission} detail={details[mission.id]} />
-              )}
-
-              {mission?.csGroupId && (
+              {/* Discussion de la mission (groupe créé à l'acceptation). */}
+              {mission?.groupId && ["acceptee", "planifiee", "realisee"].includes(mission.statut) && (
                 <SinistreGroupCard
-                  key={mission.csGroupId}
+                  key={mission.groupId}
                   residenceId={residenceId}
                   mission={mission}
                   csMemberIds={csmembers ?? []}
                 />
               )}
-
-              <SinistreSignalementsCard
-                key={progress.stage === "a_prendre" || progress.stage === "non_transmis" ? "ouvert" : "replie"}
-                items={items}
-                declarants={declarants}
-                defaultOpen={progress.stage === "a_prendre" || progress.stage === "non_transmis"}
-                onWrite={writeToDeclarant}
-              />
             </div>
 
             <div className="flex min-w-0 flex-col gap-6">
@@ -508,7 +498,6 @@ export default function SinistreDetailPage() {
                 declarants={declarants}
                 missions={missions}
                 details={details}
-                current={mission}
               />
               <PostCommentsCard residenceId={residenceId} postId={postId} />
             </div>

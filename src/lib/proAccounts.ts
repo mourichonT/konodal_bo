@@ -1,12 +1,10 @@
 import { httpsCallable } from "firebase/functions"
 import {
-  addDoc,
   collection,
   doc,
   onSnapshot,
   orderBy,
   query,
-  serverTimestamp,
   where,
   type DocumentData,
   type Query,
@@ -123,7 +121,6 @@ export type ProMission = {
   canal: ProMissionCanal
   devisStatut: "envoye" | "accepte" | "refuse" | null
   factureStatut: "envoyee" | "bon_a_payer" | "payee" | null
-  unreadSyndic: number
   statut: ProMissionStatut
   title: string
   contactName: string
@@ -141,10 +138,12 @@ export type ProMission = {
   acceptedAt: Date | null
   createdAt: Date | null
   updatedAt: Date | null
-  // Technicien assigné et discussion de groupe du sinistre qu'il a ouverte
-  // avec le CS désigné et le syndic (pro_cs_group_message).
+  // Technicien assigné et discussion de la mission : groupe Konodal
+  // (residences/{rid}/groupChats/{groupId}) créé par le serveur à
+  // l'acceptation, avec le syndic, le CS désigné, le bureau de l'entreprise
+  // et le technicien assigné.
   assigneeUid: string
-  csGroupId: string
+  groupId: string
 }
 
 // En attente de réponse et dans le délai : bloque toute autre demande sur
@@ -183,7 +182,6 @@ function toProMission(d: QueryDocumentSnapshot<DocumentData>): ProMission {
     canal: data.canal === "lien" ? "lien" : "pro",
     devisStatut: (data.devisStatut as ProMission["devisStatut"]) ?? null,
     factureStatut: (data.factureStatut as ProMission["factureStatut"]) ?? null,
-    unreadSyndic: (data.unread?.syndic as number) ?? 0,
     statut: (data.statut as ProMissionStatut) ?? "proposee",
     title: (data.intervention?.title as string) || (data.sinistre?.title as string) || "",
     contactName: (data.contactName as string) ?? "",
@@ -202,7 +200,7 @@ function toProMission(d: QueryDocumentSnapshot<DocumentData>): ProMission {
     createdAt: data.createdAt?.toDate?.() ?? null,
     updatedAt: data.updatedAt?.toDate?.() ?? null,
     assigneeUid: (data.assigneeUid as string) ?? "",
-    csGroupId: (data.csGroupId as string) ?? "",
+    groupId: (data.groupId as string) ?? "",
   }
 }
 
@@ -363,50 +361,36 @@ export function todayParis(): string {
   return new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" })
 }
 
-// Messages système du fil (system_message de pro.py) : pictogramme.
-export type ProMessageIcon = "info" | "file" | "check" | "alert" | "receipt" | "calendar"
-
-export type ProMessage = {
+// Journal de la mission (missions/{id}/journal, écrit par pro.py et
+// missions_lien.py) : les événements de la mission pour l'historique du
+// sinistre. Codes stables (action) : creation, sans_reponse, acceptation,
+// refus, affectation, planification, reprogrammation (motif dans text),
+// compte_rendu, annulation, devis_envoye, devis_accepte, devis_refuse,
+// facture_emise, facture_envoyee, facture_relance, facture_statut, avoir ;
+// anciennes entrées : devis, facture.
+export type ProJournalEntry = {
   id: string
-  side: "pro" | "syndic" | "system"
-  authorName: string
+  at: Date | null
+  uid: string
+  action: string
   text: string
-  icon: ProMessageIcon | null
-  createdAt: Date | null
 }
 
-export function subscribeToMissionMessages(missionId: string, onData: (m: ProMessage[]) => void): Unsubscribe {
-  return onSnapshot(query(collection(db, "missions", missionId, "messages"), orderBy("createdAt")), (snap) =>
+export function subscribeToMissionJournal(missionId: string, onData: (entries: ProJournalEntry[]) => void): Unsubscribe {
+  return onSnapshot(query(collection(db, "missions", missionId, "journal"), orderBy("at")), (snap) =>
     onData(
       snap.docs.map((d) => {
         const x = d.data()
         return {
           id: d.id,
-          side: (x.side as ProMessage["side"]) ?? "system",
-          authorName: (x.authorName as string) ?? "",
+          at: x.at?.toDate?.() ?? null,
+          uid: (x.uid as string) ?? "",
+          action: (x.action as string) ?? "",
           text: (x.text as string) ?? "",
-          icon: (x.icon as ProMessageIcon) ?? null,
-          createdAt: x.createdAt?.toDate?.() ?? null,
         }
       })
     )
   )
-}
-
-// Message du syndic à l'entreprise (seule écriture client du fil, règles
-// Firestore : side « syndic » réservé au syndic de la résidence).
-export function sendProMessage(missionId: string, uid: string, authorName: string, text: string): Promise<unknown> {
-  return addDoc(collection(db, "missions", missionId, "messages"), {
-    author: uid,
-    authorName,
-    side: "syndic",
-    text,
-    createdAt: serverTimestamp(),
-  })
-}
-
-export function markProMissionRead(missionId: string): Promise<unknown> {
-  return call("pro_mark_read", { missionId })
 }
 
 // --- Relecture des pièces (superAdmin) ---

@@ -1,36 +1,54 @@
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import {
   AlertTriangle,
   Calendar,
+  CalendarClock,
   Check,
   FileText,
   Info,
-  MessageSquare,
   Receipt,
   Send,
   ThumbsDown,
   ThumbsUp,
+  UserCheck,
   Users,
   XCircle,
   type LucideIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { markProMissionRead, type ProMessageIcon, type ProMission } from "@/lib/proAccounts"
+import type { ProMission } from "@/lib/proAccounts"
 import { declarantName, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
 import type { MissionDetail } from "@/hooks/useMissionDetails"
 import type { Sinistre } from "@/types/sinistre"
 
 type Tone = "green" | "amber" | "blue" | "slate"
 type HistoryEvent = { key: string; at: Date; icon: LucideIcon; tone: Tone; text: string }
+type Look = { icon: LucideIcon; tone: Tone; label: string }
 
-const MESSAGE_ICONS: Record<ProMessageIcon, { icon: LucideIcon; tone: Tone }> = {
-  info: { icon: Info, tone: "slate" },
-  file: { icon: FileText, tone: "slate" },
-  check: { icon: Check, tone: "green" },
-  alert: { icon: AlertTriangle, tone: "amber" },
-  receipt: { icon: Receipt, tone: "slate" },
-  calendar: { icon: Calendar, tone: "blue" },
+// Pictogramme et libellé de repli (texte vide) par code du journal de la
+// mission ; « devis » et « facture » : anciennes entrées.
+const JOURNAL_LOOKS: Record<string, Look> = {
+  creation: { icon: Send, tone: "blue", label: "Demande d'intervention envoyée" },
+  sans_reponse: { icon: AlertTriangle, tone: "amber", label: "Pas de réponse dans le délai" },
+  acceptation: { icon: Check, tone: "green", label: "Mission acceptée" },
+  refus: { icon: XCircle, tone: "amber", label: "Mission refusée" },
+  affectation: { icon: UserCheck, tone: "slate", label: "Technicien affecté" },
+  planification: { icon: Calendar, tone: "blue", label: "Passage planifié" },
+  reprogrammation: { icon: CalendarClock, tone: "amber", label: "Passage reprogrammé" },
+  compte_rendu: { icon: FileText, tone: "green", label: "Compte-rendu déposé" },
+  annulation: { icon: XCircle, tone: "slate", label: "Demande annulée" },
+  devis_envoye: { icon: FileText, tone: "slate", label: "Devis envoyé" },
+  devis_accepte: { icon: Check, tone: "green", label: "Devis accepté" },
+  devis_refuse: { icon: XCircle, tone: "amber", label: "Devis refusé" },
+  devis: { icon: FileText, tone: "slate", label: "Devis" },
+  facture_emise: { icon: Receipt, tone: "slate", label: "Facture émise" },
+  facture_envoyee: { icon: Receipt, tone: "slate", label: "Facture envoyée" },
+  facture_relance: { icon: AlertTriangle, tone: "amber", label: "Facture relancée" },
+  facture_statut: { icon: Receipt, tone: "green", label: "Statut de la facture" },
+  facture: { icon: Receipt, tone: "slate", label: "Facture" },
+  avoir: { icon: Receipt, tone: "slate", label: "Avoir" },
 }
+const DEFAULT_LOOK: Look = { icon: Info, tone: "slate", label: "Mission" }
 
 const TONES: Record<Tone, string> = {
   green: "bg-emerald-100 text-emerald-700",
@@ -45,35 +63,23 @@ const stamp = (d: Date) =>
   `${d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })} · ${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`
 
 // Historique du sinistre, le plus récent en haut : déclarations, prise en
-// charge, demandes d'intervention et événements de la mission Konodal Pro.
-// Les messages de la mission en cours sont dans SinistreMessagesCard ; ceux
-// des demandes précédentes restent ici.
+// charge, événements de chaque demande d'intervention (journal de la
+// mission), transmission du devis au CS et avis. Les messages sont dans la
+// discussion de la mission (SinistreGroupCard).
 export function SinistreHistoryCard({
   sinistre,
   signalements,
   declarants,
   missions,
   details,
-  current,
 }: {
   sinistre: Sinistre
   signalements: Sinistre[]
   declarants: Record<string, SinistreDeclarant>
   missions: ProMission[]
   details: Record<string, MissionDetail>
-  current: ProMission | null
 }) {
   const [showAll, setShowAll] = useState(false)
-
-  // Fiche ouverte : messages de l'entreprise lus côté syndic.
-  const unreadKey = missions
-    .filter((m) => m.canal === "pro" && m.unreadSyndic > 0)
-    .map((m) => m.id)
-    .join(",")
-  useEffect(() => {
-    if (!unreadKey) return
-    for (const id of unreadKey.split(",")) void markProMissionRead(id).catch(() => undefined)
-  }, [unreadKey])
 
   const events = useMemo(() => {
     const list: HistoryEvent[] = []
@@ -94,7 +100,14 @@ export function SinistreHistoryCard({
     }
     for (const m of missions) {
       const who = m.contactName || "le prestataire"
-      if (m.createdAt) {
+      const journal = details[m.id]?.journal ?? []
+      for (const entry of journal) {
+        if (!entry.at) continue
+        const look = JOURNAL_LOOKS[entry.action] ?? DEFAULT_LOOK
+        list.push({ key: `journal-${entry.id}`, at: entry.at, icon: look.icon, tone: look.tone, text: entry.text || look.label })
+      }
+      // Sans journal (demande antérieure) : événements lus sur la mission.
+      if (journal.length === 0 && m.createdAt) {
         list.push({
           key: `mission-${m.id}`,
           at: m.createdAt,
@@ -103,11 +116,10 @@ export function SinistreHistoryCard({
           text: `Demande d'intervention ${m.numero ? `${m.numero} ` : ""}envoyée à ${who}${m.canal === "lien" ? " par mail" : ""}${m.createdByName ? ` par ${m.createdByName}` : ""}`,
         })
       }
-      if (m.statut === "annulee" && m.updatedAt) {
+      if (journal.length === 0 && m.statut === "annulee" && m.updatedAt) {
         list.push({ key: `annule-${m.id}`, at: m.updatedAt, icon: XCircle, tone: "slate", text: `Demande ${m.numero ? `${m.numero} ` : ""}annulée${m.cancelReason ? ` : ${m.cancelReason}` : ""}` })
       }
-      // Demande par lien : pas de fil, réponse lue sur la mission.
-      if (m.canal === "lien") {
+      if (journal.length === 0 && m.canal === "lien") {
         if (m.acceptedAt) list.push({ key: `ok-${m.id}`, at: m.acceptedAt, icon: Check, tone: "green", text: `${who} a accepté la demande` })
         if (m.statut === "refusee" && m.updatedAt) {
           list.push({ key: `ko-${m.id}`, at: m.updatedAt, icon: AlertTriangle, tone: "amber", text: `${who} a refusé la demande${m.refusalReason ? ` : ${m.refusalReason}` : ""}` })
@@ -141,19 +153,9 @@ export function SinistreHistoryCard({
           text: `Devis ${s.numero} transmis au CS (${s.count} membre${s.count > 1 ? "s" : ""})`,
         })
       }
-      for (const msg of details[m.id]?.messages ?? []) {
-        if (!msg.createdAt) continue
-        if (msg.side === "system") {
-          const look = MESSAGE_ICONS[msg.icon ?? "info"] ?? MESSAGE_ICONS.info
-          list.push({ key: `msg-${msg.id}`, at: msg.createdAt, icon: look.icon, tone: look.tone, text: msg.text })
-        } else if (m.id !== current?.id) {
-          const author = msg.authorName || (msg.side === "syndic" ? "Le syndic" : who)
-          list.push({ key: `msg-${msg.id}`, at: msg.createdAt, icon: MessageSquare, tone: msg.side === "syndic" ? "green" : "blue", text: `${author} : « ${msg.text} »` })
-        }
-      }
     }
     return list.sort((a, b) => b.at.getTime() - a.at.getTime())
-  }, [sinistre, signalements, declarants, missions, details, current])
+  }, [sinistre, signalements, declarants, missions, details])
 
   const shown = showAll ? events : events.slice(0, VISIBLE)
 
