@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { EventFormDialog } from "@/components/EventFormDialog"
 import { PostCommentsCard } from "@/components/PostCommentsCard"
+import { SinistreMediaViewer } from "@/components/SinistreMediaViewer"
 import { db } from "@/firebase"
 import { subscribeToEvent, updateEvent, cancelEvent } from "@/lib/events"
 import { findPrestataireMail, sendInterventionEmail } from "@/lib/interventionEmail"
@@ -232,12 +233,9 @@ export default function EvenementDetailPage() {
                     <div key={r.id} className="rounded-lg border border-border p-3 text-sm">
                       <span className="font-medium">{r.title || "Sans titre"}</span>
                       {r.description && <p className="mt-1 text-muted-foreground">{r.description}</p>}
+                      {/* Photo ou vidéo (compte-rendu de Konodal Pro ou du lien de partage). */}
                       {r.pathImage && (
-                        <img
-                          src={r.pathImage}
-                          alt={r.title}
-                          className="mt-2 max-h-64 rounded-lg object-cover"
-                        />
+                        <SinistreMediaViewer pathImage={r.pathImage} className="mt-2 aspect-video max-h-64 rounded-lg" />
                       )}
                       {r.creationDate && (
                         <p className="mt-1 text-xs text-muted-foreground">
