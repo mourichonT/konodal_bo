@@ -352,8 +352,19 @@ export function subscribeToMissionFinance(missionId: string, onData: (f: ProMiss
 // `date` (« AAAA-MM-JJ », aujourd'hui par défaut) : le serveur refuse une
 // date future ou antérieure à la facture (INVALID_ARGUMENT, motif en
 // français), et une facture déjà payée.
-export function setProFactureStatut(missionId: string, statut: "bon_a_payer" | "payee", date?: string): Promise<unknown> {
+export function setProFactureStatut(missionId: string, statut: "payee", date?: string): Promise<unknown> {
   return call("pro_update_facture_statut", { missionId, statut, ...(date ? { date } : {}) })
+}
+
+// Bon à payer : la facture part par mail, PDF joint, au service comptable
+// de l'agence (gerances/{id}.comptabiliteMail), puis passe « Bon à payer ».
+// Sans adresse sur l'agence, comptaMail est utilisée et enregistrée par le
+// serveur. Mail en échec : rien ne change (UNAVAILABLE).
+export function giveProBonAPayer(missionId: string, comptaMail?: string): Promise<{ comptabilite: string }> {
+  return call<{ missionId: string; statut: "bon_a_payer"; comptaMail?: string }, { comptabilite: string }>(
+    "pro_update_facture_statut",
+    { missionId, statut: "bon_a_payer", ...(comptaMail ? { comptaMail } : {}) }
+  )
 }
 
 // Jour de Paris, « AAAA-MM-JJ » (celui que retient le serveur par défaut).

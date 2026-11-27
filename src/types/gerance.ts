@@ -57,6 +57,11 @@ export type Gerance = {
   // (reply_to_resident_mail) : actives tant que enabled n'est pas false.
   // Réglées par le compte agence ou un superAdmin (InAppRepliesSection).
   inAppReplies?: { enabled?: boolean; updatedBy?: string }
+  // Service comptable du cabinet : reçoit par mail, PDF joint, chaque
+  // facture Konodal Pro à laquelle un gestionnaire donne le bon à payer
+  // (pro_update_facture_statut). Réglé par le compte agence (Informations
+  // de l'agence), ou enregistré par le serveur au premier bon à payer.
+  comptabiliteMail?: string
 }
 
 export const emptyAgencyDept: AgencyDept = {

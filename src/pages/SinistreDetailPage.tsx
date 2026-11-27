@@ -10,7 +10,13 @@ import { EventFormDialog } from "@/components/EventFormDialog"
 import { PostCommentsCard } from "@/components/PostCommentsCard"
 import { SinistreMediaViewer } from "@/components/SinistreMediaViewer"
 import { SinistrePriorityIcon } from "@/components/SinistrePriorityIcon"
-import { CsShareDialog, DevisDialog, PaymentDialog, WriteToDeclarantDialog } from "@/components/sinistre/SinistreDialogs"
+import {
+  BonAPayerDialog,
+  CsShareDialog,
+  DevisDialog,
+  PaymentDialog,
+  WriteToDeclarantDialog,
+} from "@/components/sinistre/SinistreDialogs"
 import { SinistreHistoryCard } from "@/components/sinistre/SinistreHistoryCard"
 import { SinistreInfoCard } from "@/components/sinistre/SinistreInfoCard"
 import { SinistreGroupCard } from "@/components/sinistre/SinistreGroupCard"
@@ -26,7 +32,6 @@ import {
   decideProDevis,
   isAwaitingResponse,
   openProFacture,
-  setProFactureStatut,
   subscribeToSinistreMissions,
   type ProDevis,
   type ProMission,
@@ -41,6 +46,7 @@ import {
 } from "@/lib/sinistres"
 import { csAvisFor, csAvisSummary, sinistreBuildings, sinistreProgress } from "@/lib/sinistreProgress"
 import { exportElementToPdf, waitForImagesToLoad } from "@/lib/exportPdf"
+import { subscribeToGerance } from "@/lib/gerances"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { useAccountRole } from "@/hooks/useAccountRole"
 import { useAllSinistres } from "@/hooks/useAllSinistres"
@@ -95,6 +101,9 @@ export default function SinistreDetailPage() {
   // Devis soumis à l'avis du CS (« Envoyer au CS » de la modale du devis).
   const [sharingDevis, setSharingDevis] = useState<ProDevis | null>(null)
   const [paying, setPaying] = useState(false)
+  const [givingBonAPayer, setGivingBonAPayer] = useState(false)
+  // Service comptable de l'agence syndic (destinataire du bon à payer).
+  const [comptabiliteMail, setComptabiliteMail] = useState<string | null>(null)
   const [writeTo, setWriteTo] = useState<{ uid: string; topic: string; text: string } | null>(null)
 
   const { sinistres: allSinistres } = useAllSinistres((message) => toast.error(message))
@@ -144,6 +153,17 @@ export default function SinistreDetailPage() {
       setCsmembers(data?.csmembers as string[] | undefined)
     })
   }, [residenceId])
+
+  const syndicGeranceId = geranceRef?.serviceType === "serviceSyndic" ? geranceRef.geranceId : undefined
+  useEffect(() => {
+    setComptabiliteMail(null)
+    if (!syndicGeranceId) return
+    return subscribeToGerance(
+      syndicGeranceId,
+      (gerance) => setComptabiliteMail(gerance?.comptabiliteMail || null),
+      () => setComptabiliteMail(null)
+    )
+  }, [syndicGeranceId])
 
   useEffect(() => {
     if (!residenceId || !postId) return
@@ -447,9 +467,7 @@ export default function SinistreDetailPage() {
                       void openProFacture(mission.id, progress.finance.factureId).catch((err: Error) => toast.error(err.message))
                     }
                   },
-                  onBonAPayer: () => {
-                    if (mission) void run(() => setProFactureStatut(mission.id, "bon_a_payer"), "Bon à payer donné")
-                  },
+                  onBonAPayer: () => setGivingBonAPayer(true),
                   onPay: () => setPaying(true),
                   onClose: () => handleStatusChange("Terminé"),
                   onWriteDeclarant: () => writeToDeclarant(sinistre.user),
@@ -654,6 +672,17 @@ export default function SinistreDetailPage() {
           factureNumero={progress.finance.factureNumero}
           open={paying}
           onOpenChange={setPaying}
+        />
+      )}
+      {mission && progress?.finance?.factureNumero && (
+        <BonAPayerDialog
+          missionId={mission.id}
+          factureNumero={progress.finance.factureNumero}
+          factureTTC={progress.finance.factureTTC}
+          entreprise={mission.contactName || "l'entreprise"}
+          comptabiliteMail={comptabiliteMail}
+          open={givingBonAPayer}
+          onOpenChange={setGivingBonAPayer}
         />
       )}
       <WriteToDeclarantDialog

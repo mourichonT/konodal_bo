@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { writeToResident, type DevisAvis } from "@/lib/messages"
-import { decideProDevis, setProFactureStatut, todayParis, type ProDevis } from "@/lib/proAccounts"
+import { decideProDevis, giveProBonAPayer, setProFactureStatut, todayParis, type ProDevis } from "@/lib/proAccounts"
 import { euros } from "@/lib/sinistreProgress"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { declarantBuilding, declarantName, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
@@ -265,6 +265,116 @@ export function PaymentDialog({
             </Button>
             <Button type="submit" className={PRIMARY_CTA_CLASS} disabled={busy || !date}>
               Enregistrer le règlement
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+const MAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+
+// « Donner le bon à payer » : le gestionnaire valide la facture ; elle part
+// par mail, PDF joint, au service comptable de l'agence, qui la règle dans
+// son logiciel (Konodal ne paie rien). Sans adresse sur l'agence
+// (comptabiliteMail null), elle est demandée ici et enregistrée par le
+// serveur pour les factures suivantes.
+export function BonAPayerDialog({
+  missionId,
+  factureNumero,
+  factureTTC,
+  entreprise,
+  comptabiliteMail,
+  open,
+  onOpenChange,
+}: {
+  missionId: string
+  factureNumero: string
+  factureTTC: number | null | undefined
+  entreprise: string
+  comptabiliteMail: string | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const [mail, setMail] = useState("")
+  const [busy, setBusy] = useState(false)
+  const typed = mail.trim()
+
+  useEffect(() => {
+    if (open) setMail("")
+  }, [open])
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (!comptabiliteMail && !MAIL_RE.test(typed)) {
+      toast.error("Adresse mail du service comptable invalide")
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await giveProBonAPayer(missionId, comptabiliteMail ? undefined : typed)
+      toast.success(`Bon à payer donné : facture envoyée à ${result.comptabilite}`)
+      onOpenChange(false)
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <form onSubmit={submit} className="flex max-h-[calc(100vh-3rem)] min-w-0 flex-col gap-4">
+          <DialogHeader className="pb-4">
+            <DialogTitle>Bon à payer de la facture {factureNumero}</DialogTitle>
+          </DialogHeader>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto pr-4 pl-[5px] text-sm">
+            <p className="m-0">
+              Vous validez la facture <strong>{factureNumero}</strong> de {entreprise}
+              {factureTTC != null ? ` (${euros(factureTTC)} TTC)` : ""} : les travaux sont faits et le montant est
+              correct.
+            </p>
+            {comptabiliteMail ? (
+              <div className="flex items-start gap-2.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 text-sky-900">
+                <Send className="mt-0.5 size-4 shrink-0" />
+                <p className="m-0">
+                  La facture part par mail, PDF joint, au service comptable : <strong>{comptabiliteMail}</strong>.
+                  <span className="block text-xs text-sky-800/80">
+                    Le compte agence peut la changer dans la fiche de l'agence (Informations de l'agence).
+                  </span>
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="compta-mail">Adresse mail du service comptable</Label>
+                <Input
+                  id="compta-mail"
+                  type="email"
+                  required
+                  autoFocus
+                  placeholder="comptabilite@cabinet.fr"
+                  value={mail}
+                  onChange={(e) => setMail(e.target.value)}
+                />
+                <p className="m-0 text-xs text-muted-foreground">
+                  La facture y part par mail, PDF joint. L'adresse est enregistrée sur la fiche de l'agence pour les
+                  prochaines factures.
+                </p>
+              </div>
+            )}
+            <p className="m-0 text-xs text-muted-foreground">
+              Le règlement se fait hors de Konodal. L'entreprise voit « Bon à payer » dans Konodal Pro.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+              Annuler
+            </Button>
+            <Button type="submit" className={PRIMARY_CTA_CLASS} disabled={busy || (!comptabiliteMail && !typed)}>
+              <CheckCircle2 />
+              {busy ? "Envoi…" : "Donner le bon à payer"}
             </Button>
           </DialogFooter>
         </form>

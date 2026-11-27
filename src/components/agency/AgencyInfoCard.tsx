@@ -13,7 +13,7 @@ import {
   ROW_BORDER_CLASS,
   TITLE_CLASS,
 } from "@/components/agency/agencyUi"
-import { updateGeranceAddress, updateGeranceName } from "@/lib/gerances"
+import { updateGeranceAddress, updateGeranceComptabilite, updateGeranceName } from "@/lib/gerances"
 import { cn, PANEL_CARD_CLASS, PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { emptyAddress } from "@/types/residence"
 import type { Gerance } from "@/types/gerance"
@@ -27,6 +27,7 @@ export function AgencyInfoCard({ gerance, canEdit }: { gerance: Gerance; canEdit
   const [street, setStreet] = useState(gerance.address.street)
   const [zipCode, setZipCode] = useState(gerance.address.zipCode)
   const [city, setCity] = useState(gerance.address.city)
+  const [compta, setCompta] = useState(gerance.comptabiliteMail ?? "")
   const [saving, setSaving] = useState(false)
 
   function reset() {
@@ -34,16 +35,28 @@ export function AgencyInfoCard({ gerance, canEdit }: { gerance: Gerance; canEdit
     setStreet(gerance.address.street)
     setZipCode(gerance.address.zipCode)
     setCity(gerance.address.city)
+    setCompta(gerance.comptabiliteMail ?? "")
   }
 
   useEffect(() => {
     if (!editing) reset()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gerance.name, gerance.address.street, gerance.address.zipCode, gerance.address.city, editing])
+  }, [
+    gerance.name,
+    gerance.address.street,
+    gerance.address.zipCode,
+    gerance.address.city,
+    gerance.comptabiliteMail,
+    editing,
+  ])
 
   async function handleSave() {
     if (name.trim().length > AGENCY_NAME_MAX_LENGTH) {
       toast.error(`Le nom de l'agence ne peut pas dépasser ${AGENCY_NAME_MAX_LENGTH} caractères`)
+      return
+    }
+    if (compta.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(compta.trim())) {
+      toast.error("Adresse mail du service comptable invalide")
       return
     }
     setSaving(true)
@@ -51,6 +64,9 @@ export function AgencyInfoCard({ gerance, canEdit }: { gerance: Gerance; canEdit
       await Promise.all([
         updateGeranceName(gerance.id, name),
         updateGeranceAddress(gerance.id, { ...emptyAddress, street, zipCode, city }),
+        ...(compta.trim().toLowerCase() !== (gerance.comptabiliteMail ?? "")
+          ? [updateGeranceComptabilite(gerance.id, compta)]
+          : []),
       ])
       toast.success("Informations mises à jour")
       setEditing(false)
@@ -68,6 +84,7 @@ export function AgencyInfoCard({ gerance, canEdit }: { gerance: Gerance; canEdit
       label: "Code postal · Ville",
       value: [gerance.address.zipCode, gerance.address.city].filter(Boolean).join(" · "),
     },
+    { label: "Service comptable", value: gerance.comptabiliteMail ?? "" },
   ]
 
   return (
@@ -127,6 +144,20 @@ export function AgencyInfoCard({ gerance, canEdit }: { gerance: Gerance; canEdit
               <Label htmlFor="agency-city">Ville</Label>
               <Input id="agency-city" value={city} onChange={(e) => setCity(e.target.value)} className={FIELD_CLASS} />
             </div>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="agency-compta">Mail du service comptable</Label>
+            <Input
+              id="agency-compta"
+              type="email"
+              placeholder="comptabilite@cabinet.fr"
+              value={compta}
+              onChange={(e) => setCompta(e.target.value)}
+              className={FIELD_CLASS}
+            />
+            <p className="m-0 text-xs text-muted-foreground">
+              Reçoit par mail, PDF joint, chaque facture Konodal Pro à laquelle un gestionnaire donne le bon à payer.
+            </p>
           </div>
           <div className="flex justify-end gap-2.5">
             <Button

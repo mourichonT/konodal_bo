@@ -129,6 +129,13 @@ export async function updateGeranceName(id: string, name: string) {
   await updateDoc(doc(db, "gerances", id), { name })
 }
 
+// Adresse du service comptable (bon à payer des factures Konodal Pro) ;
+// vide : retirée.
+export async function updateGeranceComptabilite(id: string, mail: string) {
+  const value = mail.trim().toLowerCase()
+  await updateDoc(doc(db, "gerances", id), { comptabiliteMail: value || deleteField() })
+}
+
 // Édition manuelle du SIRET/responsable légal, sans passer par la
 // recherche - un utilisateur peut vouloir corriger le résultat auto ou le
 // saisir directement.
