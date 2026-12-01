@@ -1,5 +1,6 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useAccountRole } from "@/hooks/useAccountRole"
+import { warmUpNodo } from "@/lib/nodo"
 import { NodoIcon } from "./NodoIcon"
 import { NodoPanel } from "./NodoPanel"
 
@@ -30,6 +31,15 @@ export function NodoLauncher() {
   const [open, setOpen] = useState(readOpen)
 
   const allowed = isSuperAdmin || ((isAgence || isAgent) && serviceType === "serviceSyndic" && !!geranceId)
+
+  // Préchauffage dès la connexion (et à chaque chargement du BO), décision de
+  // l'utilisateur du 2026-12-01 : le serveur de Nodo est prêt avant même
+  // l'ouverture du panneau. Au plus un appel toutes les 8 minutes, sans crédit
+  // ni appel au modèle (lib/nodo.ts, warmUpNodo).
+  useEffect(() => {
+    if (!loading && allowed) warmUpNodo()
+  }, [loading, allowed])
+
   if (loading || !allowed) return null
 
   function toggle(next: boolean) {
