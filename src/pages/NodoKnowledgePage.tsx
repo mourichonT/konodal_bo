@@ -194,6 +194,11 @@ const REASON_LABEL: Record<string, string> = {
   sansOutil: "Sans recherche",
   fluxInterrompu: "Connexion coupée",
   redactionJointe: "Rédaction",
+  // Relecture croisée (2026-12-01) : GPT-4o relit chaque nuit les réponses de
+  // Haiku, Claude relit le lundi celles des modèles d'OpenAI.
+  relectureFaux: "Jugée fausse par GPT-4o",
+  relectureDoute: "Douteuse selon GPT-4o",
+  relectureClaude: "Réponse d'OpenAI, relue par Claude",
 }
 
 type ProposalDraft = { title: string; category: KnowledgeCategory; text: string }
