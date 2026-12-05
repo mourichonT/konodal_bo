@@ -22,12 +22,20 @@ export function ContactFormDialog({
   onOpenChange,
   title,
   residences,
+  requiredResidenceId,
+  requireMail,
   onSubmit,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: string
-  residences: Residence[]
+  residences: Pick<Residence, "id" | "name" | "geranceRef">[]
+  // Ouvert depuis le choix du prestataire d'une intervention : la résidence
+  // est cochée d'office et ne peut pas être décochée (sinon le contact créé
+  // n'apparaîtrait pas dans la liste), et l'email est exigé (la demande
+  // d'intervention part par mail ou par Konodal Pro).
+  requiredResidenceId?: string
+  requireMail?: boolean
   onSubmit: (input: ContactInput) => Promise<void>
 }) {
   const { isSuperAdmin } = useIsSuperAdmin()
@@ -76,14 +84,15 @@ export function ContactFormDialog({
       setZipCode(emptyAddress.zipCode)
       setCity(emptyAddress.city)
       setWeb("")
-      setResidencesIds([])
+      setResidencesIds(requiredResidenceId ? [requiredResidenceId] : [])
       setGeranceIds([])
       setCompanyQuery("")
       setCompanyResults([])
     }
-  }, [open])
+  }, [open, requiredResidenceId])
 
   function toggleResidence(id: string, checked: boolean) {
+    if (id === requiredResidenceId) return
     setResidencesIds((prev) => (checked ? [...prev, id] : prev.filter((r) => r !== id)))
   }
 
@@ -118,6 +127,10 @@ export function ContactFormDialog({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
+    // Ouverte depuis le formulaire d'une intervention (EventFormDialog) : sans
+    // ça, l'envoi remonterait l'arbre React jusqu'à ce formulaire et
+    // l'enverrait aussi.
+    event.stopPropagation()
     setSubmitting(true)
     try {
       await onSubmit({
@@ -242,6 +255,7 @@ export function ContactFormDialog({
                 <Input
                   id="contact-mail"
                   type="email"
+                  required={requireMail}
                   value={mail}
                   onChange={(e) => setMail(e.target.value)}
                 />
@@ -314,6 +328,7 @@ export function ContactFormDialog({
                                     type="checkbox"
                                     checked={residencesIds.includes(residence.id)}
                                     onChange={(e) => toggleResidence(residence.id, e.target.checked)}
+                                    disabled={residence.id === requiredResidenceId}
                                     className="size-4 rounded border-input accent-primary"
                                   />
                                   {residence.name}
@@ -344,6 +359,7 @@ export function ContactFormDialog({
                             type="checkbox"
                             checked={residencesIds.includes(residence.id)}
                             onChange={(e) => toggleResidence(residence.id, e.target.checked)}
+                            disabled={residence.id === requiredResidenceId}
                             className="size-[17px] rounded border-input accent-primary"
                           />
                           {residence.name}
@@ -368,6 +384,7 @@ export function ContactFormDialog({
                         type="checkbox"
                         checked={residencesIds.includes(residence.id)}
                         onChange={(e) => toggleResidence(residence.id, e.target.checked)}
+                        disabled={residence.id === requiredResidenceId}
                         className="size-[17px] rounded border-input accent-primary"
                       />
                       {residence.name}

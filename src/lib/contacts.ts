@@ -121,7 +121,7 @@ export type ContactInput = ContactProfileInput & {
 // stocke plus residencesIds : chaque résidence (et, pour un rattachement
 // gérance entière, chaque gérance) sélectionnée reçoit son propre
 // contactRefs.{id} = true.
-export async function createContact(input: ContactInput) {
+export async function createContact(input: ContactInput): Promise<string> {
   const { residencesIds, geranceIds, ...profile } = input
   const docRef = await addDoc(contactsCollection, {
     ...profile,
@@ -139,6 +139,7 @@ export async function createContact(input: ContactInput) {
     }
     await batch.commit()
   }
+  return docRef.id
 }
 
 // Réservé isSuperAdmin côté règles - toute correction de fiche passe

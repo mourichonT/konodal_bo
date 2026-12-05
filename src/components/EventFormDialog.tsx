@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react"
 import { Ban, ChevronDown, Save, Send } from "lucide-react"
 import { doc, getDoc } from "firebase/firestore"
 import { Button } from "@/components/ui/button"
+import { ContactFormDialog } from "@/components/ContactFormDialog"
 import { DateInput } from "@/components/DateInput"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -18,7 +19,7 @@ import {
 import { toast } from "sonner"
 import { db } from "@/firebase"
 import { GERANCE_PLACEHOLDER_LOGO_URL, type EventInput } from "@/lib/events"
-import { subscribeToContacts } from "@/lib/contacts"
+import { createContact, subscribeToContacts, type ContactInput } from "@/lib/contacts"
 import { createProMission } from "@/lib/proAccounts"
 import { subscribeToStructures } from "@/lib/structures"
 import { resolveUsersByUids } from "@/lib/users"
@@ -29,6 +30,7 @@ import type { StructureResidence } from "@/types/structure"
 import type { EventAudience } from "@/types/event"
 import { COMMUNICATION_AUDIENCES, communicationAudienceLabels } from "@/types/communication"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
+import { useAccountRole } from "@/hooks/useAccountRole"
 
 // Seuls id/name/contactRefs/geranceRef sont utilisés ici (sélecteur de
 // résidence + liste des prestataires rattachés + gérance de la résidence) -
@@ -79,6 +81,10 @@ function resolvePrestaImage(
   const icon = CONTACT_SERVICE_ICONS[contact.service as keyof typeof CONTACT_SERVICE_ICONS]
   return icon ? new URL(icon, window.location.origin).href : fallback
 }
+
+// Valeur de l'option « + Ajouter un nouveau prestataire » du choix du
+// prestataire : ouvre la création de contact au lieu de choisir un nom.
+const NEW_CONTACT_OPTION = "__nouveau_prestataire__"
 
 // Libellé complet d'un bâtiment/structure : "type + espace + name" (ex:
 // "Bâtiment B"), même format que ResidenceDetailPage.tsx et que ce qui est
@@ -211,6 +217,14 @@ function EventFormDialogContent({
   const [csMembers, setCsMembers] = useState<KonodalUser[]>([])
   const [audience, setAudience] = useState<EventAudience>(initial?.audience ?? "all")
   const [urgence, setUrgence] = useState(false)
+  // Nouveau prestataire créé depuis ce formulaire : la résidence affichée ici
+  // ne relit pas ses contactRefs, il est donc ajouté à la liste localement.
+  const [creatingContact, setCreatingContact] = useState(false)
+  const [addedContacts, setAddedContacts] = useState<{ residenceId: string; contactId: string }[]>([])
+  // Même droit que la création d'un contact (firestore.rules) : superAdmin,
+  // agence ou agent.
+  const role = useAccountRole()
+  const canCreateContact = !role.loading && (role.isSuperAdmin || role.isAgence || role.isAgent)
 
   useEffect(() => {
     return subscribeToContacts(setContacts, () => {
@@ -292,8 +306,13 @@ function EventFormDialogContent({
   // nouveau tableau à chaque rendu (.filter()) redéclencherait la
   // résolution de l'image en boucle sans ça.
   const residenceContacts = useMemo(
-    () => contacts.filter((c) => selectedResidence?.contactRefs?.[c.id]),
-    [contacts, selectedResidence]
+    () =>
+      contacts.filter(
+        (c) =>
+          selectedResidence?.contactRefs?.[c.id] ||
+          addedContacts.some((a) => a.residenceId === selectedResidence?.id && a.contactId === c.id)
+      ),
+    [contacts, selectedResidence, addedContacts]
   )
 
   // Aperçu live de la photo pendant la saisie (avant même d'enregistrer) -
@@ -330,6 +349,17 @@ function EventFormDialogContent({
   // reportée) verrouille les mêmes champs, pour la raison inverse : ils ont
   // une valeur mais elle est obsolète.
   const restDisabled = (!lockResidence && !residenceId) || readOnly
+
+  // Création depuis le choix du prestataire : le contact est rattaché à la
+  // résidence (case imposée dans ContactFormDialog), puis choisi.
+  async function handleContactCreated(input: ContactInput) {
+    if (!selectedResidence) return
+    const contactId = await createContact(input)
+    setAddedContacts((prev) => [...prev, { residenceId: selectedResidence.id, contactId }])
+    setPrestaName(input.name)
+    setCreatingContact(false)
+    toast.success(`${input.name} ajouté aux contacts de ${selectedResidence.name}`)
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -493,12 +523,19 @@ function EventFormDialogContent({
               required
               disabled={restDisabled}
               value={prestaName}
-              onChange={(e) => setPrestaName(e.target.value)}
+              onChange={(e) =>
+                e.target.value === NEW_CONTACT_OPTION ? setCreatingContact(true) : setPrestaName(e.target.value)
+              }
               className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               <option value="" disabled>
                 Choisir un prestataire
               </option>
+              {canCreateContact && selectedResidence && (
+                <option value={NEW_CONTACT_OPTION} className="font-bold text-[oklch(42%_0.1_155)]">
+                  + Ajouter un nouveau prestataire
+                </option>
+              )}
               {geranceAgentLabel && (
                 <optgroup label="Gérance">
                   <option value={geranceAgentLabel}>{geranceAgentLabel}</option>
@@ -742,6 +779,17 @@ function EventFormDialogContent({
             </Button>
           )}
         </DialogFooter>
+      )}
+      {canCreateContact && selectedResidence && (
+        <ContactFormDialog
+          open={creatingContact}
+          onOpenChange={setCreatingContact}
+          title="Ajouter un prestataire"
+          residences={[selectedResidence]}
+          requiredResidenceId={selectedResidence.id}
+          requireMail={!initial}
+          onSubmit={handleContactCreated}
+        />
       )}
     </form>
   )
