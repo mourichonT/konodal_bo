@@ -6,6 +6,7 @@ import { sendPasswordResetEmail } from "@/lib/passwordReset"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PasswordInput } from "@/components/ui/password-input"
 import {
   Card,
   CardContent,
@@ -159,9 +160,8 @@ export default function LoginPage() {
                   Mot de passe oublié ?
                 </button>
               </div>
-              <Input
+              <PasswordInput
                 id="password"
-                type="password"
                 autoComplete="current-password"
                 required
                 className="h-11 px-3.5"
