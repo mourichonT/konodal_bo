@@ -1,12 +1,19 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { toast } from "sonner"
-import { CheckCircle2, Send, Users, XCircle } from "lucide-react"
+import { CheckCircle2, FileText, Send, Users, XCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { writeToResident, type DevisAvis } from "@/lib/messages"
-import { decideProDevis, giveProBonAPayer, setProFactureStatut, todayParis, type ProDevis } from "@/lib/proAccounts"
+import {
+  decideProDevis,
+  giveProBonAPayer,
+  openProDevisPdf,
+  setProFactureStatut,
+  todayParis,
+  type ProDevis,
+} from "@/lib/proAccounts"
 import { euros } from "@/lib/sinistreProgress"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { declarantBuilding, declarantName, type SinistreDeclarant } from "@/hooks/useSinistreDeclarants"
@@ -45,6 +52,15 @@ export function DevisDialog({
     setReason("")
   }, [devis?.id])
 
+  async function openPdf() {
+    if (!devis) return
+    try {
+      await openProDevisPdf(missionId, devis.id)
+    } catch (err) {
+      toast.error((err as Error).message)
+    }
+  }
+
   async function decide(accept: boolean) {
     if (!devis) return
     if (!accept && !reason.trim()) {
@@ -75,30 +91,44 @@ export function DevisDialog({
             </DialogHeader>
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-4 pl-[5px] text-sm">
               {devis.objet && <p className="font-medium">{devis.objet}</p>}
-              <table className="w-full text-left">
-                <thead className="text-xs text-muted-foreground">
-                  <tr className="border-b">
-                    <th className="py-1.5 font-medium">Désignation</th>
-                    <th className="py-1.5 text-right font-medium">Qté</th>
-                    <th className="py-1.5 text-right font-medium">PU HT</th>
-                    <th className="py-1.5 text-right font-medium">TVA</th>
-                    <th className="py-1.5 text-right font-medium">Total HT</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {devis.lignes.map((l, i) => (
-                    <tr key={i} className="border-b last:border-0">
-                      <td className="py-1.5 pr-2">{l.designation}</td>
-                      <td className="py-1.5 text-right whitespace-nowrap">
-                        {quantity(l.qte)} {l.unite}
-                      </td>
-                      <td className="py-1.5 text-right whitespace-nowrap">{euros(l.puHT)}</td>
-                      <td className="py-1.5 text-right whitespace-nowrap">{String(l.tva).replace(".", ",")} %</td>
-                      <td className="py-1.5 text-right whitespace-nowrap">{euros(l.totalHT)}</td>
+              {devis.importe && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/30 px-3 py-2.5">
+                  <span className="text-muted-foreground">
+                    Devis fait dans le logiciel de l'entreprise : le PDF fait foi
+                    {devis.lignes.length > 0 ? ", les lignes ci-dessous en sont relevées." : "."}
+                  </span>
+                  <Button variant="outline" size="sm" onClick={openPdf}>
+                    <FileText />
+                    Ouvrir le PDF
+                  </Button>
+                </div>
+              )}
+              {devis.lignes.length > 0 && (
+                <table className="w-full text-left">
+                  <thead className="text-xs text-muted-foreground">
+                    <tr className="border-b">
+                      <th className="py-1.5 font-medium">Désignation</th>
+                      <th className="py-1.5 text-right font-medium">Qté</th>
+                      <th className="py-1.5 text-right font-medium">PU HT</th>
+                      <th className="py-1.5 text-right font-medium">TVA</th>
+                      <th className="py-1.5 text-right font-medium">Total HT</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {devis.lignes.map((l, i) => (
+                      <tr key={i} className="border-b last:border-0">
+                        <td className="py-1.5 pr-2">{l.designation}</td>
+                        <td className="py-1.5 text-right whitespace-nowrap">
+                          {quantity(l.qte)} {l.unite}
+                        </td>
+                        <td className="py-1.5 text-right whitespace-nowrap">{euros(l.puHT)}</td>
+                        <td className="py-1.5 text-right whitespace-nowrap">{String(l.tva).replace(".", ",")} %</td>
+                        <td className="py-1.5 text-right whitespace-nowrap">{euros(l.totalHT)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
               <div className="flex flex-col items-end gap-0.5">
                 <span>Total HT {euros(devis.totalHT)}</span>
                 {Object.entries(devis.tva).map(([rate, amount]) => (

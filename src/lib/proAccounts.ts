@@ -262,6 +262,9 @@ export type ProDevis = {
   validiteJours: number | null
   sentAt: Date | null
   refusalReason: string
+  // Devis fait dans le logiciel de l'entreprise et déposé en PDF
+  // (pro_import_devis) : le PDF fait foi, ouvert par openProDevisPdf.
+  importe: boolean
 }
 
 // Devis envoyés d'une mission (le brouillon reste chez l'entreprise : il
@@ -284,6 +287,7 @@ export function subscribeToMissionDevis(missionId: string, onData: (devis: ProDe
           validiteJours: typeof x.validiteJours === "number" ? x.validiteJours : null,
           sentAt: x.sentAt?.toDate?.() ?? null,
           refusalReason: (x.refusalReason as string) ?? "",
+          importe: x.source === "import",
         }
       })
       .filter((d) => d.statut !== "brouillon")
@@ -443,13 +447,25 @@ export function reviewProDocument(input: {
 
 // Facture ou avoir de la mission, ouvert dans un nouvel onglet : le PDF que
 // le syndic a reçu par mail (pro_get_facture_pdf).
-export async function openProFacture(missionId: string, factureId: string): Promise<void> {
+export function openProFacture(missionId: string, factureId: string): Promise<void> {
+  return openPdf("pro_get_facture_pdf", { missionId, factureId })
+}
+
+// Devis déposé en PDF par l'entreprise (pro_get_devis_pdf), ouvert dans un
+// nouvel onglet.
+export function openProDevisPdf(missionId: string, devisId: string): Promise<void> {
+  return openPdf("pro_get_devis_pdf", { missionId, devisId })
+}
+
+// L'onglet s'ouvre avant l'appel (sinon le navigateur le bloque), puis
+// reçoit le PDF renvoyé en base64.
+async function openPdf(name: string, input: Record<string, string>): Promise<void> {
   const tab = window.open("", "_blank")
   try {
-    const result = await call<
-      { missionId: string; factureId: string },
-      { fileName: string; contentType: string; data: string }
-    >("pro_get_facture_pdf", { missionId, factureId })
+    const result = await call<Record<string, string>, { fileName: string; contentType: string; data: string }>(
+      name,
+      input
+    )
     const bytes = Uint8Array.from(atob(result.data), (c) => c.charCodeAt(0))
     const url = URL.createObjectURL(new Blob([bytes], { type: result.contentType }))
     if (tab) tab.location.href = url
