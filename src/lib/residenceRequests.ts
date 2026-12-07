@@ -14,7 +14,7 @@ import {
 import { httpsCallable } from "firebase/functions"
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage"
 import { db, functions, storage } from "@/firebase"
-import { APP_URL, KIT_URL, emailButtonHtml, emailContactHtml, escapeHtml, konodalEmailHtml, textToHtml } from "@/lib/emailTemplate"
+import { APP_URL, EMAIL_GREEN, KIT_URL, emailButtonHtml, emailContactHtml, escapeHtml, konodalEmailHtml, textToHtml } from "@/lib/emailTemplate"
 import { findUserByEmail } from "@/lib/users"
 import { defaultIsLinkableForType } from "@/types/lot"
 import { parseStructureLabel, structureLabel } from "@/lib/lotImportExport"
@@ -121,15 +121,15 @@ function residenceOpenedEmailHtml(firstName: string, residence: ResidenceRequest
     bodyHtml: `
             <p>Bonjour ${escapeHtml(firstName)},</p>
             <p>Bonne nouvelle : votre demande a été validée, la résidence est maintenant ouverte sur Konodal.</p>
-            <div style="text-align: center;">
-                <h2>${escapeHtml(residence.name)}</h2>
+            <div>
+                <h2 style="margin:16px 0 4px; font-size:18px; color:#1e2620;">${escapeHtml(residence.name)}</h2>
                 <p>${addressLines.join("<br>")}</p>
             </div>
             <p>Vous en êtes <strong>membre du conseil syndical</strong> : connectez-vous à l'application pour retrouver votre résidence et inviter vos voisins à la rejoindre.</p>
         ${emailButtonHtml(APP_URL, "Ouvrir Konodal")}
-        <p style="text-align: center;">
+        <p>
             Pour faire connaître Konodal dans votre immeuble, le kit d'affichage (sticker, flyer, triptyque) est disponible sur
-            <a href="${KIT_URL}" style="color: #48775B;">konodal.com/kit</a>.
+            <a href="${KIT_URL}" style="color: ${EMAIL_GREEN};">konodal.com/kit</a>.
         </p>
         ${emailContactHtml}`,
   })
@@ -141,7 +141,7 @@ function residenceRejectedEmailHtml(firstName: string, residenceName: string, re
     bodyHtml: `
             <p>Bonjour ${escapeHtml(firstName)},</p>
             <p>Nous n'avons pas pu donner suite à votre demande d'inscription de la résidence <strong>${escapeHtml(residenceName)}</strong>${reason ? " :" : "."}</p>
-            ${reason ? `<div style="border-left: 3px solid #48775B; padding: 4px 12px; margin: 16px 0; color: #555555;">${textToHtml(reason)}</div>` : ""}
+            ${reason ? `<div style="border-left: 3px solid ${EMAIL_GREEN}; padding: 4px 12px; margin: 16px 0; color: #555555;">${textToHtml(reason)}</div>` : ""}
         ${emailContactHtml}`,
   })
 }
