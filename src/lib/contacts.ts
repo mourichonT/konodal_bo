@@ -142,13 +142,16 @@ export async function createContact(input: ContactInput): Promise<string> {
   return docRef.id
 }
 
-// Réservé isSuperAdmin côté règles - toute correction de fiche passe
-// désormais exclusivement par le BO (le rattachement résidence, lui, se
-// fait sur residences/{id}, cf. setContactResidenceLink).
-export async function updateContact(id: string, input: ContactProfileInput) {
+// Toute correction de fiche passe par le BO (le rattachement résidence, lui,
+// se fait sur residences/{id}, cf. setContactResidenceLink). Mail, téléphone
+// et SIRET : seulement pour une fiche rattachée à une résidence de l'agent,
+// donnée par editionResidenceId (firestore.rules, contactDansMesResidences) ;
+// l'annuaire est partagé entre toutes les agences.
+export async function updateContact(id: string, input: ContactProfileInput, editionResidenceId?: string) {
   await updateDoc(doc(contactsCollection, id), {
     ...input,
     nameNormalized: input.name.trim().toLowerCase(),
+    ...(editionResidenceId ? { editionResidenceId } : {}),
   })
 }
 
