@@ -132,7 +132,8 @@ const superAdminNavGroup: NavGroup = {
       ],
     },
     { to: "/acces", label: "Accès", icon: ShieldCheck },
-    // Konodal Pro : relecture des pièces de conformité des entreprises.
+    // Konodal Pro : pièces de conformité refusées automatiquement, à
+    // corriger quand une pièce vraie a été mal lue.
     { to: "/konodal-pro/conformite", label: "Konodal Pro", icon: HardHat },
   ],
 }

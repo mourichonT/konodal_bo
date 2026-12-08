@@ -180,7 +180,15 @@ export default function ContactDetailPage() {
     setInvitingPro(true)
     try {
       const result = await inviteProContact(contact.id)
-      toast.success(result.alreadySent ? "Invitation déjà envoyée cette semaine" : `Invitation envoyée à ${contact.mail}`)
+      // sent : false quand l'invitation est créée mais que son mail n'est
+      // pas parti (absent : parti).
+      if (result.alreadySent) toast.success("Invitation déjà envoyée cette semaine")
+      else if (result.sent === false)
+        toast.warning(
+          `L'invitation est créée, mais le mail n'est pas parti à ${contact.mail}. Vérifiez l'adresse du contact, puis invitez-le de nouveau.`,
+          { duration: 15_000 }
+        )
+      else toast.success(`Invitation envoyée à ${contact.mail}`)
     } catch (err) {
       toast.error((err as Error).message)
     } finally {

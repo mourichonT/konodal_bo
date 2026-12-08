@@ -46,7 +46,12 @@ function toContact(d: DocumentSnapshot<DocumentData>): Contact {
 function toContactPro(value: unknown): ContactPro | undefined {
   const pro = value as Partial<ContactPro> | undefined
   if (!pro?.entrepriseId) return undefined
-  return { entrepriseId: pro.entrepriseId, ref: pro.ref ?? "", conformite: pro.conformite ?? "incomplet" }
+  return {
+    entrepriseId: pro.entrepriseId,
+    ref: pro.ref ?? "",
+    conformite: pro.conformite ?? "incomplet",
+    blocageLe: pro.blocageLe ?? null,
+  }
 }
 
 // Le rattachement résidence<->contact ne vit plus sur ce document (cf.
