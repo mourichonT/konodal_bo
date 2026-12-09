@@ -57,6 +57,13 @@ export type Gerance = {
   // (reply_to_resident_mail) : actives tant que enabled n'est pas false.
   // Réglées par le compte agence ou un superAdmin (InAppRepliesSection).
   inAppReplies?: { enabled?: boolean; updatedBy?: string }
+  // Adresse de connexion à l'extranet des copropriétaires du syndic (ex.
+  // https://extranet2.ics.fr/V5/connexion-pecoul.html). Dans l'app, un
+  // propriétaire (option CS avancé) s'y connecte depuis la page de son lot
+  // pour récupérer les documents dans la GED (extranet_sync.py, un
+  // connecteur par éditeur de logiciel) ; sinon, simple lien vers l'extranet.
+  // Saisie par le superAdmin ou le compte agence ; absente si vide.
+  extranetUrl?: string
 }
 
 export const emptyAgencyDept: AgencyDept = {

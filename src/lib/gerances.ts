@@ -73,6 +73,34 @@ export type GeranceInput = {
   // main ou via recherche-entreprises.api.gouv.fr dans GeranceFormDialog.
   siret?: string
   responsableLegal?: string
+  // Absent : laissé tel quel ; vide : retiré de la fiche.
+  extranetUrl?: string
+}
+
+// Adresse de l'extranet des copropriétaires : https:// ajouté s'il manque
+// (adresse copiée sans le protocole), "" si vide.
+export function normalizeExtranetUrl(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed) return ""
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+}
+
+// Vide (pas d'extranet) ou adresse web http(s) avec un nom de domaine.
+export function isValidExtranetUrl(value: string): boolean {
+  const normalized = normalizeExtranetUrl(value)
+  if (!normalized) return true
+  try {
+    const url = new URL(normalized)
+    return (url.protocol === "https:" || url.protocol === "http:") && url.hostname.includes(".")
+  } catch {
+    return false
+  }
+}
+
+function extranetUrlField(value: string | undefined) {
+  if (value === undefined) return {}
+  const normalized = normalizeExtranetUrl(value)
+  return { extranetUrl: normalized || deleteField() }
 }
 
 // `uid` (posé par inviteAgencyAccount) est préservé tel quel s'il existe
@@ -99,6 +127,9 @@ export async function createGerance(input: GeranceInput) {
     services: sanitizeServices(input.services),
     siret: input.siret ?? "",
     responsableLegal: input.responsableLegal ?? "",
+    ...(normalizeExtranetUrl(input.extranetUrl ?? "")
+      ? { extranetUrl: normalizeExtranetUrl(input.extranetUrl ?? "") }
+      : {}),
   })
 }
 
@@ -109,7 +140,14 @@ export async function updateGerance(id: string, input: GeranceInput) {
     services: sanitizeServices(input.services),
     siret: input.siret ?? "",
     responsableLegal: input.responsableLegal ?? "",
+    ...extranetUrlField(input.extranetUrl),
   })
+}
+
+// Édition ciblée de l'adresse de l'extranet (carte « Informations de
+// l'agence », compte agence) ; vide : retirée.
+export async function updateGeranceExtranetUrl(id: string, value: string) {
+  await updateDoc(doc(db, "gerances", id), extranetUrlField(value))
 }
 
 // Édition ciblée de l'adresse seule, exposée en champs directement
