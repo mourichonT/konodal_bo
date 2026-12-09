@@ -38,6 +38,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -61,6 +62,7 @@ import {
 import {
   createLot,
   deleteLot,
+  formatTantiemes,
   importLots,
   linkLot,
   reorderLots,
@@ -1377,6 +1379,11 @@ function LotsSection({
 
   const buildingOptions = structures.map((s) => `${s.type} ${s.name}`.trim())
   const filteredRows = useMemo(() => rows.filter((row) => matchesLotSearch(row, search)), [rows, search])
+  // Total des tantièmes de la résidence (tous les lots, masqués compris,
+  // comme le décompte des votes - cf. totalTantiemesResidence), recalculé à
+  // chaque saisie dans la colonne Tantièmes. Number() : une valeur écrite en
+  // texte par une ancienne version ne doit pas être concaténée.
+  const totalTantiemes = useMemo(() => rows.reduce((total, row) => total + (Number(row.tantiemes) || 0), 0), [rows])
 
   // Un lot qui reprendrait la référence ou le bâtiment+numéro d'un autre lot
   // déjà affiché n'est jamais persisté - revérifié à chaque tentative
@@ -1558,14 +1565,22 @@ function LotsSection({
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <div className="relative max-w-sm flex-1">
-          <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Rechercher un lot…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-8"
-          />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative max-w-sm flex-1">
+            <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Rechercher un lot…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-8"
+            />
+          </div>
+          {!loading && rows.length > 0 && (
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {rows.length} {rows.length > 1 ? "lots" : "lot"} ·{" "}
+              <span className="font-semibold text-foreground">{formatTantiemes(totalTantiemes)}</span> tantièmes
+            </p>
+          )}
         </div>
         <div className="overflow-hidden rounded-xl ring-1 ring-foreground/10">
           <Table>
@@ -1618,6 +1633,19 @@ function LotsSection({
                 </TableRow>
               )}
             </TableBody>
+            {!loading && rows.length > 0 && (
+              <TableFooter>
+                <TableRow>
+                  <TableCell colSpan={5} className="text-right">
+                    Total de la résidence
+                  </TableCell>
+                  {/* Aligné sur les chiffres saisis au-dessus : 16 px de la
+                      cellule + 1 px de bordure + 10 px de marge de l'Input. */}
+                  <TableCell className="pl-[27px] tabular-nums">{formatTantiemes(totalTantiemes)}</TableCell>
+                  <TableCell colSpan={4} />
+                </TableRow>
+              </TableFooter>
+            )}
           </Table>
         </div>
 

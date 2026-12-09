@@ -11,7 +11,14 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { db } from "@/firebase"
 import { useAccountRole } from "@/hooks/useAccountRole"
 import { subscribeToResidence } from "@/lib/residences"
-import { subscribeToLot, grantLotRole, revokeLotRole, type LotRole } from "@/lib/lots"
+import {
+  formatTantiemes,
+  getResidenceTantiemesTotal,
+  grantLotRole,
+  revokeLotRole,
+  subscribeToLot,
+  type LotRole,
+} from "@/lib/lots"
 import { DetachLotDialog } from "@/components/DetachLotDialog"
 import { RestrictedAccessBadge } from "@/components/RestrictedAccessBadge"
 import { NodoLotCreditsCard } from "@/components/nodo/NodoCreditsCard"
@@ -56,6 +63,17 @@ async function loadRoleUsers(uids: string[], residenceId: string, lotId: string)
   })
 }
 
+// Tantièmes du lot rapportés au total de la résidence : « 123 / 9 992
+// (1,23 %) ». Total null tant qu'il charge (ou en cas d'échec) : le nombre
+// du lot seul.
+function lotTantiemesLabel(lotTantiemes: number, residenceTotal: number | null): string {
+  const value = Number(lotTantiemes) || 0
+  if (residenceTotal == null) return formatTantiemes(value)
+  if (residenceTotal <= 0) return "Non renseignés"
+  const share = ((value / residenceTotal) * 100).toLocaleString("fr-FR", { maximumFractionDigits: 2 })
+  return `${formatTantiemes(value)} / ${formatTantiemes(residenceTotal)} (${share} %)`
+}
+
 export default function LotDetailPage() {
   const { id: residenceId, lotId } = useParams<{ id: string; lotId: string }>()
   const { isSuperAdmin } = useAccountRole()
@@ -66,11 +84,32 @@ export default function LotDetailPage() {
   const [owners, setOwners] = useState<RoleUser[]>([])
   const [tenants, setTenants] = useState<RoleUser[]>([])
   const [confirmDetach, setConfirmDetach] = useState(false)
+  const [residenceTantiemes, setResidenceTantiemes] = useState<number | null>(null)
 
   useEffect(() => {
     if (!residenceId) return
     return subscribeToResidence(residenceId, setResidence, () => {})
   }, [residenceId])
+
+  // Total des tantièmes de la résidence (requête d'agrégation, sans charger
+  // les lots) - relu quand les tantièmes de CE lot changent, le total en
+  // dépend.
+  const lotTantiemes = lot?.tantiemes
+  useEffect(() => {
+    if (!residenceId || lotTantiemes == null) return
+    let cancelled = false
+    getResidenceTantiemesTotal(residenceId).then(
+      (total) => {
+        if (!cancelled) setResidenceTantiemes(total)
+      },
+      () => {
+        if (!cancelled) setResidenceTantiemes(null)
+      }
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [residenceId, lotTantiemes])
 
   useEffect(() => {
     if (!residenceId || !lotId) return
@@ -192,6 +231,10 @@ export default function LotDetailPage() {
               <div>
                 <span className="text-muted-foreground">Type : </span>
                 {lot.typeLot || "—"}
+              </div>
+              <div className="tabular-nums">
+                <span className="text-muted-foreground">Tantièmes : </span>
+                {lotTantiemesLabel(lot.tantiemes, residenceTantiemes)}
               </div>
               <div>
                 <span className="text-muted-foreground">Rattachable : </span>

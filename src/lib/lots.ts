@@ -5,10 +5,12 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  getAggregateFromServer,
   getDoc,
   onSnapshot,
   query,
   setDoc,
+  sum,
   updateDoc,
   writeBatch,
   type Unsubscribe,
@@ -19,6 +21,20 @@ import type { LotImportValidation } from "@/lib/lotImportExport"
 
 function lotsCollection(residenceId: string) {
   return collection(db, "residences", residenceId, "lots")
+}
+
+// Total des tantièmes généraux d'une résidence (somme de Lot.tantiemes) par
+// une requête d'agrégation Firestore : une seule lecture facturée par
+// tranche de 1 000 lots, sans charger les lots (liste des résidences, fiche
+// lot). Une valeur non numérique est ignorée par Firestore, comme un lot à 0.
+export async function getResidenceTantiemesTotal(residenceId: string): Promise<number> {
+  const snapshot = await getAggregateFromServer(query(lotsCollection(residenceId)), { total: sum("tantiemes") })
+  return Number(snapshot.data().total) || 0
+}
+
+// Tantièmes au format français, espaces entre les milliers : « 9 992 ».
+export function formatTantiemes(value: number): string {
+  return value.toLocaleString("fr-FR")
 }
 
 // Pas de orderBy("order") côté Firestore à dessein - même piège que
