@@ -40,6 +40,7 @@ import {
   type ResidenceInput,
 } from "@/lib/residences"
 import { geocodeAddress } from "@/lib/geocode"
+import { formatTantiemes, getResidenceTantiemesTotal } from "@/lib/lots"
 import { PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { emptyAddress, type Residence } from "@/types/residence"
 import { useScopedResidenceIds } from "@/hooks/useScopedResidenceIds"
@@ -80,6 +81,14 @@ function fitCityLabel(city: string, maxWidth: number): string {
   let end = city.length
   while (end > 1 && cityLabelWidth(`${city.slice(0, end)}…`) > maxWidth) end--
   return `${city.slice(0, end)}…`
+}
+
+// Total des tantièmes d'une résidence dans la liste : undefined tant que la
+// requête d'agrégation n'a pas répondu (ou si elle a échoué).
+function ResidenceTantiemes({ total }: { total: number | undefined }) {
+  if (total == null) return <span className="text-muted-foreground">…</span>
+  if (total === 0) return <span className="text-muted-foreground">Non renseignés</span>
+  return <>{formatTantiemes(total)}</>
 }
 
 function matchesSearch(residence: Residence, search: string): boolean {
@@ -140,6 +149,38 @@ export default function ResidencesPage() {
     [residences, scopedResidenceIds, scopeLoading]
   )
 
+  // Total des tantièmes de chaque résidence du périmètre : pas de champ sur
+  // le document résidence (contrairement à totalLot), une requête
+  // d'agrégation par résidence (cf. getResidenceTantiemesTotal). Relancé
+  // quand la liste des résidences change, pas à chaque mise à jour de l'une
+  // d'elles. Absent de la map : en cours de chargement ou en échec.
+  const [tantiemesByResidence, setTantiemesByResidence] = useState<Map<string, number>>(new Map())
+  const scopedIdsKey = useMemo(
+    () =>
+      scopedResidences
+        .map((r) => r.id)
+        .sort()
+        .join(","),
+    [scopedResidences]
+  )
+  useEffect(() => {
+    if (!scopedIdsKey) return
+    let cancelled = false
+    Promise.all(
+      scopedIdsKey.split(",").map((id) =>
+        getResidenceTantiemesTotal(id).then(
+          (total): [string, number] => [id, total],
+          () => null
+        )
+      )
+    ).then((entries) => {
+      if (!cancelled) setTantiemesByResidence(new Map(entries.filter((e) => e != null)))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [scopedIdsKey])
+
   const cityOptions = useMemo(
     () =>
       [...new Set(scopedResidences.map((r) => r.address.city?.trim()).filter((c): c is string => !!c))].sort((a, b) =>
@@ -165,6 +206,7 @@ export default function ResidencesPage() {
     zipCode: (r) => r.address.zipCode,
     city: (r) => r.address.city,
     lots: (r) => r.totalLot ?? 0,
+    tantiemes: (r) => tantiemesByResidence.get(r.id),
   })
 
   // Géocodage paresseux : une résidence sans lat/lng est géocodée une seule
@@ -356,6 +398,7 @@ export default function ResidencesPage() {
                 <SortableTableHead {...headProps("zipCode")}>Code postal</SortableTableHead>
                 <SortableTableHead {...headProps("city")}>Ville</SortableTableHead>
                 <SortableTableHead {...headProps("lots")}>Lots</SortableTableHead>
+                <SortableTableHead {...headProps("tantiemes")}>Tantièmes</SortableTableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -384,6 +427,9 @@ export default function ResidencesPage() {
                   <TableCell>
                     <Badge variant="secondary">{residence.totalLot} lots</Badge>
                   </TableCell>
+                  <TableCell className="tabular-nums">
+                    <ResidenceTantiemes total={tantiemesByResidence.get(residence.id)} />
+                  </TableCell>
                   <TableCell className="text-right">
                     <Button variant="outline" size="sm" render={<Link to={`/residences/${residence.id}`} />}>
                       <Pencil />
@@ -394,7 +440,7 @@ export default function ResidencesPage() {
               ))}
               {!loading && !scopeLoading && filteredResidences.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                  <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
                     {scopedResidences.length === 0
                       ? "Aucune résidence pour l'instant."
                       : "Aucun résultat pour cette recherche."}
