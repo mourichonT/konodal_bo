@@ -25,11 +25,13 @@ import {
   rejectResidenceRequest,
   requestBuildings,
   requesterAccountUid,
+  requesterLotsLabel,
+  requesterOwnedLotKeys,
   subscribeToResidenceRequest,
 } from "@/lib/residenceRequests"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { defaultIsLinkableForType } from "@/types/lot"
-import type { ResidenceRequest, ResidenceRequestAttachment } from "@/types/residenceRequest"
+import type { ResidenceRequest, ResidenceRequestAttachment, RnicCopro } from "@/types/residenceRequest"
 
 // Examen d'une demande d'inscription (konodal.com/inscription-residence),
 // présenté comme la fiche d'une résidence (ResidenceDetailPage) : mêmes
@@ -248,6 +250,8 @@ function InformationTab({ request, processedBy }: { request: ResidenceRequest; p
         </CardContent>
       </Card>
 
+      {request.rnic !== undefined && <RegistryCard rnic={request.rnic} lotCount={request.lots.length} />}
+
       <Card>
         <CardHeader>
           <CardTitle>Demandeur</CardTitle>
@@ -274,6 +278,22 @@ function InformationTab({ request, processedBy }: { request: ResidenceRequest; p
           <div>
             <div className="text-xs font-semibold text-muted-foreground">Téléphone</div>
             {request.requester.phone || "—"}
+          </div>
+          <div className="sm:col-span-2">
+            <div className="text-xs font-semibold text-muted-foreground">Lot(s) du demandeur</div>
+            {requesterLotsLabel(request) ? (
+              <>
+                {requesterLotsLabel(request)}
+                <span className="text-muted-foreground">
+                  {" "}
+                  · {pending ? "rattaché comme propriétaire à la validation" : "rattaché comme propriétaire"}
+                </span>
+              </>
+            ) : (
+              <span className="text-muted-foreground">
+                Non indiqué (demande antérieure) : à rattacher depuis la fiche du compte après validation.
+              </span>
+            )}
           </div>
           <div className="sm:col-span-2">
             {accountUid ? (
@@ -310,7 +330,11 @@ function InformationTab({ request, processedBy }: { request: ResidenceRequest; p
             <CardTitle>Décision</CardTitle>
             <CardDescription>
               Valider crée la résidence, ses {requestBuildings(request).length} bâtiment(s) et ses{" "}
-              {request.lots.length} lot(s). Le demandeur est prévenu par email.
+              {request.lots.length} lot(s)
+              {request.rnic ? `, avec la fiche du registre national (${request.rnic.numeroImmatriculation})` : ""}. Le
+              demandeur est ajouté au conseil syndical
+              {requesterLotsLabel(request) ? ` et rattaché à son lot (${requesterLotsLabel(request)})` : ""} ; il est
+              prévenu par email et dans l'application.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -356,6 +380,105 @@ function InformationTab({ request, processedBy }: { request: ResidenceRequest; p
   )
 }
 
+function frDate(iso?: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? "")
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : ""
+}
+
+function syndicLabel(rnic: RnicCopro): string {
+  const type = rnic.typeSyndic ? rnic.typeSyndic.charAt(0).toUpperCase() + rnic.typeSyndic.slice(1) : "Non renseigné"
+  const name = rnic.syndic?.raisonSociale
+  const siret = rnic.syndic?.siret ? ` (SIRET ${rnic.syndic.siret})` : ""
+  return name ? `${type} : ${name}${siret}` : type
+}
+
+function mandateLabel(rnic: RnicCopro): string {
+  if (!rnic.mandatEnCours) return "—"
+  const end = rnic.mandatEnCours === "Mandat en cours" && rnic.dateFinDernierMandat
+  return end ? `${rnic.mandatEnCours}, jusqu'au ${frDate(rnic.dateFinDernierMandat)}` : rnic.mandatEnCours
+}
+
+// Fiche du registre national choisie par le demandeur (relue par
+// submit_residence_request), recopiée sur la résidence à la validation.
+// rnic === null : le demandeur n'a pas retrouvé sa copropriété au registre.
+function RegistryCard({ rnic, lotCount }: { rnic: RnicCopro | null; lotCount: number }) {
+  if (!rnic) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Registre national des copropriétés</CardTitle>
+          <CardDescription>
+            Le demandeur n'a pas retrouvé sa copropriété dans le registre (copropriété non immatriculée, ou recherche
+            infructueuse).
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    )
+  }
+  const fields: { label: string; value: string; wide?: boolean }[] = rnic.verified
+    ? [
+        { label: "Nom d'usage", value: rnic.nomUsage || "—" },
+        { label: "Adresse de référence", value: rnic.adresseReference || "—" },
+        ...(rnic.adressesComplementaires?.length
+          ? [{ label: "Autres adresses", value: rnic.adressesComplementaires.join(" ; "), wide: true }]
+          : []),
+        {
+          label: "Lots au registre",
+          value:
+            rnic.nombreTotalLots == null
+              ? "—"
+              : `${rnic.nombreTotalLots} (${rnic.nombreLotsHabitation ?? 0} logements, ` +
+                `${Math.max((rnic.nombreLotsHabitationBureauxCommerces ?? 0) - (rnic.nombreLotsHabitation ?? 0), 0)} ` +
+                `commerces/bureaux, ${rnic.nombreLotsStationnement ?? 0} stationnements) · ${lotCount} dans la demande`,
+          wide: true,
+        },
+        { label: "Syndic", value: syndicLabel(rnic) },
+        { label: "Mandat", value: mandateLabel(rnic) },
+        { label: "Construction", value: rnic.periodeConstruction || "—" },
+        { label: "Règlement de copropriété", value: frDate(rnic.dateReglementCopropriete) || "—" },
+        { label: "Immatriculée le", value: frDate(rnic.dateImmatriculation) || "—" },
+        { label: "Fiche mise à jour le", value: frDate(rnic.dateDerniereMaj) || "—" },
+        ...(rnic.referencesCadastrales?.length
+          ? [{ label: "Références cadastrales", value: rnic.referencesCadastrales.join(", ") }]
+          : []),
+        ...(rnic.numeroImmatriculationPrincipal
+          ? [{ label: "Syndicat secondaire de", value: rnic.numeroImmatriculationPrincipal }]
+          : []),
+        ...(rnic.residenceService ? [{ label: "Particularité", value: "Résidence-services" }] : []),
+      ]
+    : []
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-2">
+          Registre national des copropriétés
+          <Badge variant="outline">{rnic.numeroImmatriculation}</Badge>
+          {!rnic.verified && (
+            <Badge variant="outline" className="border-[oklch(85%_0.1_75)] bg-[oklch(96%_0.04_75)] text-[oklch(40%_0.1_60)]">
+              Non vérifié
+            </Badge>
+          )}
+        </CardTitle>
+        <CardDescription>
+          {rnic.verified
+            ? "Fiche relue dans le registre (Anah, open data) à l'envoi de la demande ; recopiée sur la résidence à la validation."
+            : "Le registre ne répondait pas à l'envoi : seul le numéro choisi par le demandeur est connu. Vérifiez-le sur registre-coproprietes.gouv.fr."}
+        </CardDescription>
+      </CardHeader>
+      {fields.length > 0 && (
+        <CardContent className="grid gap-4 text-sm sm:grid-cols-2">
+          {fields.map((f) => (
+            <div key={f.label} className={cn(f.wide && "sm:col-span-2")}>
+              <div className="text-xs font-semibold text-muted-foreground">{f.label}</div>
+              {f.value}
+            </div>
+          ))}
+        </CardContent>
+      )}
+    </Card>
+  )
+}
+
 function BuildingsTab({ request }: { request: ResidenceRequest }) {
   const buildings = requestBuildings(request)
   return (
@@ -392,6 +515,9 @@ function BuildingsTab({ request }: { request: ResidenceRequest }) {
 
 function LotsTab({ request }: { request: ResidenceRequest }) {
   const refs = useMemo(() => lotRefs(request.lots), [request.lots])
+  const owned = useMemo(() => requesterOwnedLotKeys(request), [request])
+  const isOwned = (lot: ResidenceRequest["lots"][number]) =>
+    owned.has(`${lot.batiment.toLowerCase()}|${lot.lot.toLowerCase()}`)
   const linkedCount = request.lots.filter((l) => l.parent).length
   const { sortedRows, headProps } = useTableSort(
     request.lots.map((lot, i) => ({ lot, ref: refs[i] })),
@@ -411,6 +537,8 @@ function LotsTab({ request }: { request: ResidenceRequest }) {
         <CardDescription>
           {request.lots.length} lot(s){linkedCount ? `, dont ${linkedCount} rattaché(s) à un lot principal` : ""} ·
           tantièmes à 0 (offre gratuite).
+          {request.rnic?.nombreTotalLots != null && ` Registre national : ${request.rnic.nombreTotalLots} lot(s).`}
+          {owned.size > 0 && " Les lots marqués « Demandeur » lui sont attribués comme propriétaire à la validation."}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -429,7 +557,14 @@ function LotsTab({ request }: { request: ResidenceRequest }) {
             {sortedRows.map(({ lot, ref }) => (
               <TableRow key={`${lot.batiment}|${lot.lot}`}>
                 <TableCell>{lot.batiment}</TableCell>
-                <TableCell className="font-medium">{lot.lot}</TableCell>
+                <TableCell className="font-medium">
+                  {lot.lot}
+                  {isOwned(lot) && (
+                    <Badge variant="outline" className={cn("ml-2", STATUS_BADGE_CLASS.approved)}>
+                      Demandeur
+                    </Badge>
+                  )}
+                </TableCell>
                 <TableCell className="text-muted-foreground">{ref}</TableCell>
                 <TableCell>{lot.typeLot}</TableCell>
                 <TableCell className="text-muted-foreground">

@@ -1,3 +1,5 @@
+import type { RnicCopro } from "@/types/residenceRequest"
+
 export type Address = {
   street: string
   complement?: string
@@ -55,6 +57,11 @@ export type Residence = {
   // par champ, un tableau de résidences exposé sur un contact partagé
   // ferait fuiter les résidences des autres agences à chacune d'elles.
   contactRefs?: Record<string, boolean>
+  // Fiche du registre national des copropriétés, recopiée de la demande
+  // d'inscription à sa validation (approveResidenceRequest) - sert aussi à
+  // refuser une seconde inscription de la même copropriété
+  // (submit_residence_request). Absente des résidences créées autrement.
+  rnic?: RnicCopro
   // Résidence de démonstration de l'app (posé par le script de démo,
   // 17/11/2026) : jamais montrée dans le BO, cf. withoutDemo
   // (lib/residences.ts).

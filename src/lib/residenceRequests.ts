@@ -23,7 +23,9 @@ import type {
   ResidenceRequestAttachment,
   ResidenceRequestBuilding,
   ResidenceRequestStatus,
+  RnicCopro,
 } from "@/types/residenceRequest"
+import type { Address } from "@/types/residence"
 
 const requestsCollection = collection(db, "residenceRequests")
 
@@ -86,6 +88,51 @@ export async function requesterAccountUid(request: ResidenceRequest): Promise<st
   return (await findUserByEmail(request.requester.email))?.uid ?? null
 }
 
+// Lots du demandeur en clair (« Bâtiment A · 12, Bâtiment A · 13 »).
+export function requesterLotsLabel(request: ResidenceRequest): string {
+  return (request.requesterLots ?? []).map((l) => `${l.batiment} · ${l.lot}`).join(", ")
+}
+
+const lotKey = (batiment: string, lot: string) => `${batiment.toLowerCase()}|${lot.toLowerCase()}`
+
+// Clés bâtiment|numéro des lots dont le demandeur devient propriétaire : ceux
+// qu'il a désignés, plus les lots rattachés à l'un d'eux (parking, cave...),
+// qui suivent toujours le propriétaire de leur lot principal.
+export function requesterOwnedLotKeys(request: ResidenceRequest): Set<string> {
+  const keys = new Set((request.requesterLots ?? []).map((l) => lotKey(l.batiment, l.lot)))
+  for (const lot of request.lots) {
+    if (lot.parent && keys.has(lotKey(lot.parent.batiment, lot.parent.lot))) keys.add(lotKey(lot.batiment, lot.lot))
+  }
+  return keys
+}
+
+// Adresses complémentaires du registre (autres entrées), souvent abrégées
+// (« 319 av de vert bois 34090 Montpellier ») : normalisées par la BAN et
+// gardées seulement si elle les reconnaît sans ambiguïté - deviennent
+// Residence.alternateAddresses, que la recherche de résidence de l'app
+// accepte comme l'adresse principale.
+async function rnicAlternateAddresses(rnic: RnicCopro | null | undefined, main: Address): Promise<Address[]> {
+  const sameAs = (a: Address, b: Address) =>
+    a.street.toLowerCase() === b.street.toLowerCase() && a.zipCode === b.zipCode
+  const addresses: Address[] = []
+  for (const raw of rnic?.adressesComplementaires ?? []) {
+    try {
+      const response = await fetch(`https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(raw)}&limit=1`)
+      if (!response.ok) continue
+      const data = (await response.json()) as {
+        features?: { properties: { score?: number; type?: string; name?: string; postcode?: string; city?: string } }[]
+      }
+      const p = data.features?.[0]?.properties
+      if (!p || (p.score ?? 0) < 0.6 || p.type !== "housenumber" || !p.name || !p.postcode || !p.city) continue
+      const address: Address = { street: p.name, complement: "", zipCode: p.postcode, city: p.city, codeQualite: "60" }
+      if (!sameAs(address, main) && !addresses.some((a) => sameAs(a, address))) addresses.push(address)
+    } catch {
+      // BAN injoignable : adresse ignorée, ajoutable depuis la fiche résidence.
+    }
+  }
+  return addresses
+}
+
 // Référence de lot unique dans la résidence (importLots/lotImportExport
 // supposent refLot unique) : le numéro seul, préfixé du bâtiment uniquement
 // quand le même numéro existe dans plusieurs bâtiments.
@@ -113,7 +160,7 @@ async function notifyRequester(to: string, subject: string, body: string, html?:
 
 // Mails au demandeur : gabarit commun (lib/emailTemplate.ts). Nom et
 // adresse saisis par le demandeur (formulaire public) : échappés.
-function residenceOpenedEmailHtml(firstName: string, residence: ResidenceRequest["residence"]): string {
+function residenceOpenedEmailHtml(firstName: string, residence: ResidenceRequest["residence"], lotsLabel: string): string {
   const { street, complement, zipCode, city } = residence.address
   const addressLines = [street, complement, `${zipCode} ${city}`.trim()].filter(Boolean).map(escapeHtml)
   return konodalEmailHtml({
@@ -125,7 +172,17 @@ function residenceOpenedEmailHtml(firstName: string, residence: ResidenceRequest
                 <h2>${escapeHtml(residence.name)}</h2>
                 <p>${addressLines.join("<br>")}</p>
             </div>
-            <p>Vous en êtes <strong>membre du conseil syndical</strong> : connectez-vous à l'application pour retrouver votre résidence et inviter vos voisins à la rejoindre.</p>
+            <div style="background-color: #E3EDDF; border-radius: 8px; padding: 14px 18px; margin: 20px 0;">
+                <p style="margin: 0 0 6px;"><strong>Votre rôle : membre du conseil syndical</strong></p>
+                <p style="margin: 0 0 6px;">Dans l'application, vous pouvez désormais :</p>
+                <ul style="margin: 0; padding-left: 20px;">
+                    <li>publier les communications officielles et modérer le fil de la résidence ;</li>
+                    <li>suivre les signalements des résidents et les interventions des prestataires ;</li>
+                    <li>tenir à jour les bâtiments et les lots, et ajouter les autres membres du conseil syndical.</li>
+                </ul>
+                ${lotsLabel ? `<p style="margin: 10px 0 0;">Vous êtes rattaché comme propriétaire à votre lot : <strong>${escapeHtml(lotsLabel)}</strong>.</p>` : ""}
+            </div>
+            <p>Connectez-vous à l'application pour retrouver votre résidence et inviter vos voisins à la rejoindre.</p>
         ${emailButtonHtml(APP_URL, "Ouvrir Konodal")}
         <p style="text-align: center;">
             Pour faire connaître Konodal dans votre immeuble, le kit d'affichage (sticker, flyer, triptyque) est disponible sur
@@ -160,9 +217,16 @@ function requestMessageEmailHtml(firstName: string, body: string): string {
 // de clés de charge), un bâtiment par libellé distinct et les lots - mêmes
 // champs que createResidence (lib/residences.ts), createStructure
 // (lib/structures.ts) et createLot (lib/lots.ts). Le demandeur devient
-// membre du CS s'il a déjà un compte avec cet email (csmembers, synchronisé
-// vers users/{uid}.csMemberResidencesIds par sync_cs_member_residences) ;
-// totalLot est recalculé par sync_lot_count à l'écriture des lots.
+// propriétaire des lots qu'il a désignés (idProprietaire dès la création :
+// sync_lot_tenants crée users/{uid}/lots/{lotId}, isApprovedLot) et membre
+// du CS (csmembers, synchronisé vers users/{uid}.csMemberResidencesIds par
+// sync_cs_member_residences) ; totalLot est recalculé par sync_lot_count à
+// l'écriture des lots. csmembers est posé APRÈS la création, par une mise à
+// jour : notifyCsMemberAdded (functions/index.js) ne réagit qu'aux mises à
+// jour, et c'est elle qui prévient le demandeur de son rôle dans l'app
+// (notification « Ajouté au conseil syndical » + push).
+// Fiche du registre national (rnic) recopiée sur la résidence, avec ses
+// coordonnées (lat/lng) et ses autres adresses (alternateAddresses).
 // `residence` : nom et adresse éventuellement corrigés depuis la page
 // d'examen (ResidenceRequestDetailPage) avant validation - enregistrés aussi
 // sur la demande pour garder trace de ce qui a été réellement créé.
@@ -189,21 +253,32 @@ export async function approveResidenceRequest(
 
   const residenceRef = doc(collection(db, "residences"))
   const refs = lotRefs(request.lots)
-  const lotKey = (batiment: string, lot: string) => `${batiment.toLowerCase()}|${lot.toLowerCase()}`
   const lotIds = request.lots.map(() => doc(collection(db, "residences", residenceRef.id, "lots")).id)
   const idByKey = new Map(request.lots.map((l, i) => [lotKey(l.batiment, l.lot), lotIds[i]]))
+  const ownedKeys = requesterOwnedLotKeys(request)
   const orderedLots = request.lots
     .map((lot, order) => ({ lot, order }))
     .sort((a, b) => Number(!!a.lot.parent) - Number(!!b.lot.parent))
+
+  const address: Address = { ...residence.address, codeQualite: "60" }
+  const rnic = request.rnic ?? null
+  const alternateAddresses = await rnicAlternateAddresses(rnic, address)
+  const geo =
+    typeof rnic?.latitude === "number" && typeof rnic?.longitude === "number"
+      ? { lat: rnic.latitude, lng: rnic.longitude }
+      : null
 
   type BatchOperation = (batch: ReturnType<typeof writeBatch>) => void
   const operations: BatchOperation[] = [
     (batch) =>
       batch.set(residenceRef, {
         name: residence.name,
-        address: { ...residence.address, codeQualite: "60" },
+        address,
         totalLot: 0,
-        csmembers: csMemberUid ? [csMemberUid] : [],
+        csmembers: [],
+        ...(rnic ? { rnic } : {}),
+        ...(geo ?? {}),
+        ...(alternateAddresses.length ? { alternateAddresses } : {}),
       }),
     ...buildings.map(
       ({ type, name }, order): BatchOperation =>
@@ -234,7 +309,7 @@ export async function approveResidenceRequest(
             isLinkable: defaultIsLinkableForType(lot.typeLot),
             order,
             tantiemes: 0,
-            idProprietaire: [],
+            idProprietaire: ownedKeys.has(lotKey(lot.batiment, lot.lot)) ? [csMemberUid] : [],
             ...(parentLotId ? { parentLotId, groupedWithParent: true } : {}),
           })
         }
@@ -247,6 +322,7 @@ export async function approveResidenceRequest(
     operations.slice(i, i + 400).forEach((operation) => operation(batch))
     await batch.commit()
   }
+  await updateDoc(residenceRef, { csmembers: [csMemberUid] })
 
   await updateDoc(doc(requestsCollection, request.id), {
     status: "approved",
@@ -257,15 +333,19 @@ export async function approveResidenceRequest(
     processedAt: serverTimestamp(),
   })
 
+  const lotsLabel = requesterLotsLabel(request)
   const emailSent = await notifyRequester(
     request.requester.email,
     `Votre résidence ${residence.name} est ouverte sur Konodal`,
     `Bonjour ${request.requester.firstName},\n\n` +
       `Bonne nouvelle : la résidence ${residence.name} est maintenant ouverte sur Konodal.\n\n` +
-      "Vous en êtes membre du conseil syndical. " +
+      "Votre rôle : vous en êtes membre du conseil syndical. Dans l'application, vous pouvez publier les " +
+      "communications officielles, suivre les signalements et les interventions, tenir à jour les bâtiments " +
+      "et les lots, et ajouter les autres membres du conseil syndical.\n\n" +
+      (lotsLabel ? `Vous êtes rattaché comme propriétaire à votre lot : ${lotsLabel}.\n\n` : "") +
       "Invitez vos voisins à la rejoindre sur app.konodal.com : le kit d'affichage (sticker, flyer, triptyque) " +
       "est disponible sur konodal.com/kit.\n\nL'équipe Konodal",
-    residenceOpenedEmailHtml(request.requester.firstName, residence)
+    residenceOpenedEmailHtml(request.requester.firstName, residence, lotsLabel)
   )
   return { residenceId: residenceRef.id, csMemberUid, emailSent }
 }
