@@ -1,6 +1,6 @@
 import { addDoc, collection, doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore"
 import { db } from "@/firebase"
-import { emailButtonHtml, emailContactHtml, konodalEmailHtml } from "@/lib/emailTemplate"
+import { emailButtonHtml, emailContactHtml, escapeHtml, konodalEmailHtml } from "@/lib/emailTemplate"
 import type { Address } from "@/types/residence"
 
 // Envoi de l'ordre d'intervention au prestataire : lien de partage
@@ -40,12 +40,16 @@ export async function findPrestataireMail(
   return undefined
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
+// Photo de l'intervention : lien https seulement (Firebase Storage), jamais
+// une autre adresse glissée dans la fiche.
+function safeImageUrl(value: string): string {
+  return /^https:\/\//i.test(value) ? escapeHtml(value) : ""
 }
 
 // Gabarit commun des mails (lib/emailTemplate.ts). `message` : mot
-// personnalisé au prestataire (rédigé par Nodo), affiché en tête.
+// personnalisé au prestataire (rédigé par Nodo), affiché en tête. Tout ce qui
+// vient de la fiche est échappé : un résident peut en saisir le texte, et le
+// mail part au nom de Konodal.
 function buildInterventionEmailHtml({
   residenceName,
   address,
@@ -69,29 +73,30 @@ function buildInterventionEmailHtml({
         .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`)
         .join("")
     : ""
+  const imageUrl = safeImageUrl(event.pathImage ?? "")
   return konodalEmailHtml({
     title: "Intervention programmée",
     bodyHtml: `
             ${messageHtml ? `<div style="margin-bottom: 24px;">${messageHtml}</div>` : ""}
             <div style="text-align: center;">
                 <p>Une intervention vous a été assignée dans la résidence :</p>
-                <h2>${residenceName}</h2>
-                <p>${address.street}<br>${address.zipCode} ${address.city}</p>
+                <h2>${escapeHtml(residenceName)}</h2>
+                <p>${escapeHtml(address.street ?? "")}<br>${escapeHtml(`${address.zipCode ?? ""} ${address.city ?? ""}`)}</p>
             </div>
 
-            <p style="font-size: 16px; text-align: center; margin-top: 20px;"><strong>Intitulé : ${event.title || "Sans titre"}</strong></p>
+            <p style="font-size: 16px; text-align: center; margin-top: 20px;"><strong>Intitulé : ${escapeHtml(event.title || "Sans titre")}</strong></p>
 
             ${
-              event.pathImage
+              imageUrl
                 ? `<div style="text-align: center; margin: 20px 0;">
-                <img src="${event.pathImage}" alt="Illustration Intervention" width="400" style="max-width: 100%; border-radius: 8px;" />
+                <img src="${imageUrl}" alt="Illustration Intervention" width="400" style="max-width: 100%; border-radius: 8px;" />
             </div>`
                 : ""
             }
-            <p><strong>Prestataire :</strong> ${event.prestaName || "—"}</p>
+            <p><strong>Prestataire :</strong> ${escapeHtml(event.prestaName || "—")}</p>
             <p><strong>Date d'intervention :</strong> ${dateLabel}</p>
             <p><strong>Description :</strong><br>
-            ${event.description || "Aucune description."}
+            ${escapeHtml(event.description || "Aucune description.").replace(/\n/g, "<br>")}
             </p>
 
         <p style="margin: 30px 0 5px; text-align: center;">Pour plus d'informations</p>
