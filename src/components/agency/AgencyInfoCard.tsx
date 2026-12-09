@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { Pencil, Save } from "lucide-react"
+import { ExternalLink, Pencil, Save } from "lucide-react"
 import { AddressAutocompleteInput } from "@/components/AddressAutocompleteInput"
 import { ZipCodeCityInput } from "@/components/ZipCodeCityInput"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -24,39 +24,60 @@ import { cn, PANEL_CARD_CLASS, PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { emptyAddress } from "@/types/residence"
 import type { Gerance } from "@/types/gerance"
 
-// « Informations de l'agence » (vue Agence, onglet Général) : nom, adresse
-// et, pour un syndic, adresse de l'extranet des copropriétaires en lecture, « Modifier » les rend éditables dans la carte (compte agence
-// seulement).
+// « Informations de l'agence » (vue Agence, onglet Général) : nom et adresse
+// en lecture, « Modifier » les rend éditables dans la carte (compte agence
+// seulement). Pour un syndic, l'adresse de l'extranet des copropriétaires
+// se modifie directement dans sa ligne, sans passer par « Modifier »
+// (demande de l'utilisateur du 2026-12-09).
 export function AgencyInfoCard({ gerance, canEdit }: { gerance: Gerance; canEdit: boolean }) {
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(gerance.name)
   const [street, setStreet] = useState(gerance.address.street)
   const [zipCode, setZipCode] = useState(gerance.address.zipCode)
   const [city, setCity] = useState(gerance.address.city)
-  const [extranetUrl, setExtranetUrl] = useState(gerance.extranetUrl ?? "")
   const [saving, setSaving] = useState(false)
   const isSyndic = Boolean(gerance.services.serviceSyndic)
+  const [extranetUrl, setExtranetUrl] = useState(gerance.extranetUrl ?? "")
+  const [savingExtranet, setSavingExtranet] = useState(false)
+  const extranetValid = isValidExtranetUrl(extranetUrl)
+  const extranetChanged = normalizeExtranetUrl(extranetUrl) !== (gerance.extranetUrl ?? "")
 
   function reset() {
     setName(gerance.name)
     setStreet(gerance.address.street)
     setZipCode(gerance.address.zipCode)
     setCity(gerance.address.city)
-    setExtranetUrl(gerance.extranetUrl ?? "")
   }
 
   useEffect(() => {
     if (!editing) reset()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gerance.name, gerance.address.street, gerance.address.zipCode, gerance.address.city, gerance.extranetUrl, editing])
+  }, [gerance.name, gerance.address.street, gerance.address.zipCode, gerance.address.city, editing])
+
+  useEffect(() => {
+    setExtranetUrl(gerance.extranetUrl ?? "")
+  }, [gerance.extranetUrl])
+
+  async function handleSaveExtranet() {
+    if (!extranetValid) {
+      toast.error("Adresse de l'extranet invalide (ex. https://extranet.syndic.fr/connexion)")
+      return
+    }
+    setSavingExtranet(true)
+    try {
+      await updateGeranceExtranetUrl(gerance.id, extranetUrl)
+      setExtranetUrl(normalizeExtranetUrl(extranetUrl))
+      toast.success(normalizeExtranetUrl(extranetUrl) ? "Adresse de l'extranet enregistrée" : "Adresse de l'extranet retirée")
+    } catch (err) {
+      toast.error("Échec de l'enregistrement : " + (err as Error).message)
+    } finally {
+      setSavingExtranet(false)
+    }
+  }
 
   async function handleSave() {
     if (name.trim().length > AGENCY_NAME_MAX_LENGTH) {
       toast.error(`Le nom de l'agence ne peut pas dépasser ${AGENCY_NAME_MAX_LENGTH} caractères`)
-      return
-    }
-    if (isSyndic && !isValidExtranetUrl(extranetUrl)) {
-      toast.error("Adresse de l'extranet invalide (ex. https://extranet.syndic.fr/connexion)")
       return
     }
     setSaving(true)
@@ -64,9 +85,6 @@ export function AgencyInfoCard({ gerance, canEdit }: { gerance: Gerance; canEdit
       await Promise.all([
         updateGeranceName(gerance.id, name),
         updateGeranceAddress(gerance.id, { ...emptyAddress, street, zipCode, city }),
-        ...(isSyndic && normalizeExtranetUrl(extranetUrl) !== (gerance.extranetUrl ?? "")
-          ? [updateGeranceExtranetUrl(gerance.id, extranetUrl)]
-          : []),
       ])
       toast.success("Informations mises à jour")
       setEditing(false)
@@ -84,7 +102,6 @@ export function AgencyInfoCard({ gerance, canEdit }: { gerance: Gerance; canEdit
       label: "Code postal · Ville",
       value: [gerance.address.zipCode, gerance.address.city].filter(Boolean).join(" · "),
     },
-    ...(isSyndic ? [{ label: "Extranet des copropriétaires", value: gerance.extranetUrl ?? "", link: true }] : []),
   ]
 
   return (
@@ -145,24 +162,6 @@ export function AgencyInfoCard({ gerance, canEdit }: { gerance: Gerance; canEdit
               <Input id="agency-city" value={city} onChange={(e) => setCity(e.target.value)} className={FIELD_CLASS} />
             </div>
           </div>
-          {isSyndic && (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="agency-extranet">Extranet des copropriétaires</Label>
-              <Input
-                id="agency-extranet"
-                inputMode="url"
-                placeholder="https://extranet.syndic.fr/connexion"
-                value={extranetUrl}
-                onChange={(e) => setExtranetUrl(e.target.value)}
-                aria-invalid={!isValidExtranetUrl(extranetUrl)}
-                className={FIELD_CLASS}
-              />
-              <p className="m-0 text-xs text-muted-foreground">
-                Adresse de la page de connexion. Dans l'app, les propriétaires (option CS avancé) y récupèrent leurs
-                documents dans Konodal.
-              </p>
-            </div>
-          )}
           <div className="flex justify-end gap-2.5">
             <Button
               type="button"
@@ -199,17 +198,78 @@ export function AgencyInfoCard({ gerance, canEdit }: { gerance: Gerance; canEdit
             >
               <dt className="text-muted-foreground sm:w-[180px] sm:shrink-0">{row.label}</dt>
               <dd className="m-0 min-w-0 font-semibold break-words text-[oklch(22%_0.01_150)]">
-                {"link" in row && row.value ? (
-                  <a href={row.value} target="_blank" rel="noopener noreferrer" className="underline">
-                    {row.value}
-                  </a>
-                ) : (
-                  row.value || "—"
-                )}
+                {row.value || "—"}
               </dd>
             </div>
           ))}
         </dl>
+      )}
+
+      {isSyndic && (
+        <div
+          className={cn(
+            ROW_BORDER_CLASS,
+            "flex flex-col gap-1.5 px-[22px] py-3 text-[13.5px] sm:flex-row sm:items-start sm:gap-0"
+          )}
+        >
+          <label htmlFor="agency-extranet" className="text-muted-foreground sm:w-[180px] sm:shrink-0 sm:pt-2.5">
+            Extranet des copropriétaires
+          </label>
+          {canEdit ? (
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <div className="flex min-w-0 flex-wrap gap-2">
+                <Input
+                  id="agency-extranet"
+                  inputMode="url"
+                  placeholder="https://extranet.syndic.fr/connexion"
+                  value={extranetUrl}
+                  onChange={(e) => setExtranetUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && extranetChanged && extranetValid) void handleSaveExtranet()
+                  }}
+                  aria-invalid={!extranetValid}
+                  className={cn(FIELD_CLASS, "min-w-[240px] flex-1")}
+                />
+                {gerance.extranetUrl && (
+                  <a
+                    href={gerance.extranetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Ouvrir l'extranet"
+                    className={cn(buttonVariants({ variant: "outline" }), "h-10 rounded-[12px] px-3")}
+                  >
+                    <ExternalLink />
+                  </a>
+                )}
+                <Button
+                  type="button"
+                  className={cn(PRIMARY_CTA_CLASS, "h-10 rounded-[12px] px-4 font-bold")}
+                  onClick={handleSaveExtranet}
+                  disabled={savingExtranet || !extranetChanged || !extranetValid}
+                >
+                  <Save />
+                  Enregistrer
+                </Button>
+              </div>
+              <p className={cn("m-0 text-xs", extranetValid ? "text-muted-foreground" : "text-red-600")}>
+                {extranetValid
+                  ? "Adresse de la page de connexion. Dans l'app, les propriétaires (option CS avancé) y récupèrent leurs documents dans Konodal."
+                  : "Adresse invalide (ex. https://extranet.syndic.fr/connexion)."}
+              </p>
+            </div>
+          ) : gerance.extranetUrl ? (
+            <a
+              href={gerance.extranetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-w-0 font-semibold break-words text-[oklch(22%_0.01_150)] underline sm:pt-2.5"
+            >
+              {gerance.extranetUrl}
+            </a>
+          ) : (
+            <span className="font-semibold sm:pt-2.5">—</span>
+          )}
+        </div>
       )}
     </section>
   )
