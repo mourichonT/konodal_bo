@@ -33,6 +33,44 @@ export type ResidenceRequestAttachment = {
   addedAt?: Timestamp
 }
 
+// Fiche du registre national d'immatriculation des copropriétés (RNIC, Anah,
+// open data data.gouv.fr) choisie par le demandeur dans le formulaire, relue
+// côté serveur (_rnic_record, functions_python/main.py) : gardée sur la
+// demande puis recopiée sur la résidence à la validation (Residence.rnic).
+// verified=false : registre injoignable à l'envoi, seul le numéro est connu.
+// Dates au format AAAA-MM-JJ, comme dans le registre.
+export type RnicCopro = {
+  numeroImmatriculation: string
+  verified: boolean
+  nomUsage?: string | null
+  adresseReference?: string | null
+  adressesComplementaires?: string[]
+  codeInsee?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  dateImmatriculation?: string | null
+  dateDerniereMaj?: string | null
+  dateReglementCopropriete?: string | null
+  periodeConstruction?: string | null
+  // "professionnel" | "bénévole" | "coopératif" | null (non connu)
+  typeSyndic?: string | null
+  // Syndic professionnel seulement (l'identité d'un bénévole n'est pas publiée).
+  syndic?: { raisonSociale: string | null; siret: string | null; commune: string | null } | null
+  mandatEnCours?: string | null
+  dateFinDernierMandat?: string | null
+  nombreTotalLots?: number | null
+  nombreLotsHabitationBureauxCommerces?: number | null
+  nombreLotsHabitation?: number | null
+  nombreLotsStationnement?: number | null
+  residenceService?: boolean
+  syndicatCooperatif?: boolean
+  numeroImmatriculationPrincipal?: string | null
+  nombreAsl?: number | null
+  nombreAful?: number | null
+  nombreUnionsSyndicats?: number | null
+  referencesCadastrales?: string[]
+}
+
 // Email envoyé au demandeur depuis la page d'examen (send_email_callable,
 // depuis support@konodal.com - les réponses arrivent dans cette boîte).
 export type ResidenceRequestMessage = {
@@ -75,6 +113,13 @@ export type ResidenceRequest = {
   // Absent des toutes premières demandes : déduit des lots.
   buildings?: ResidenceRequestBuilding[]
   lots: ResidenceRequestLot[]
+  // Lots dont le demandeur se déclare propriétaire (bâtiment + numéro, lots
+  // non rattachés de la demande) : il y est rattaché à la validation. Absent
+  // des demandes envoyées avant le 08/12/2026.
+  requesterLots?: { batiment: string; lot: string }[]
+  // Copropriété retrouvée dans le registre national ; null si le demandeur
+  // n'en a pas choisi (introuvable, ou demande antérieure).
+  rnic?: RnicCopro | null
   attachments?: ResidenceRequestAttachment[]
   messages?: ResidenceRequestMessage[]
   // Renseignés au traitement (BO, lib/residenceRequests.ts).

@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   Library,
+  Radar,
 } from "lucide-react"
 import { useAuth } from "@/lib/auth-context"
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin"
@@ -131,6 +132,8 @@ const superAdminNavGroup: NavGroup = {
       ],
     },
     { to: "/acces", label: "Accès", icon: ShieldCheck },
+    // Changements de syndic repérés dans le registre national (prospection).
+    { to: "/veille-syndics", label: "Veille syndics", icon: Radar },
   ],
 }
 

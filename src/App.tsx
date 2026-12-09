@@ -31,6 +31,7 @@ import SharedInterventionPage from "@/pages/SharedInterventionPage"
 import OfferPage from "@/pages/OfferPage"
 import PublicitesPage from "@/pages/PublicitesPage"
 import AccesPage from "@/pages/AccesPage"
+import VeilleSyndicsPage from "@/pages/VeilleSyndicsPage"
 import NodoKnowledgePage from "@/pages/NodoKnowledgePage"
 import AdCampaignDetailPage from "@/pages/AdCampaignDetailPage"
 import ResidencesLayout from "@/pages/ResidencesLayout"
@@ -161,6 +162,14 @@ function App() {
           element={
             <RequireSuperAdmin>
               <AccesPage />
+            </RequireSuperAdmin>
+          }
+        />
+        <Route
+          path="veille-syndics"
+          element={
+            <RequireSuperAdmin>
+              <VeilleSyndicsPage />
             </RequireSuperAdmin>
           }
         />
