@@ -381,7 +381,16 @@ export async function setGedVisibility(document: GedDocument, visibility: GedVis
     csOnly: visibility === "cs" ? true : deleteField(),
     audience: visibility === "owners" ? "proprietaires" : deleteField(),
   }
-  if (wasInternal !== nowInternal) {
+  // Ancien document « non partagé » (BO d'avant la GED, 21/10/2026) : le
+  // drapeau seul, son fichier est resté dans son dossier partagé avec son
+  // lien au lieu d'adminDocuments/. Le partager n'a rien à déplacer, et
+  // ged_move_file le refuserait (le fichier n'est pas dans adminDocuments/).
+  const filePath = document.storagePath || storagePathFromUrl(document.url)
+  const legacyInternal =
+    wasInternal && !!document.url && !filePath.startsWith(`adminDocuments/${document.residenceId}/`)
+  if (legacyInternal && !nowInternal) {
+    Object.assign(data, { adminOnly: deleteField(), storagePath: deleteField() })
+  } else if (wasInternal !== nowInternal) {
     const move = httpsCallable<
       { residenceId: string; source: string; toInternal: boolean; lotId?: string; recipients?: string[] },
       { storagePath: string; url: string }
