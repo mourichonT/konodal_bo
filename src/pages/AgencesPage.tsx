@@ -83,6 +83,7 @@ import {
 import {
   createGerance,
   inviteAgencyAccount,
+  isValidExtranetUrl,
   revokeAgencyAccount,
   revokeSuccessMessage,
   REVOKE_CONFIRM_MESSAGE,
@@ -128,6 +129,7 @@ function geranceToInput(gerance: Gerance): GeranceInput {
     services: gerance.services,
     siret: gerance.siret,
     responsableLegal: gerance.responsableLegal,
+    extranetUrl: gerance.extranetUrl ?? "",
   };
 }
 
@@ -678,6 +680,7 @@ function GeranceForm({
   const [responsableLegal, setResponsableLegal] = useState(
     initial?.responsableLegal ?? "",
   );
+  const [extranetUrl, setExtranetUrl] = useState(initial?.extranetUrl ?? "");
   const [services, setServices] = useState<
     Partial<Record<ServiceType, AgencyDept>>
   >(initial?.services ?? {});
@@ -701,6 +704,7 @@ function GeranceForm({
     setCity(initial?.address.city ?? emptyAddress.city);
     setSiret(initial?.siret ?? "");
     setResponsableLegal(initial?.responsableLegal ?? "");
+    setExtranetUrl(initial?.extranetUrl ?? "");
     setServices(initial?.services ?? {});
     setCompanyQuery("");
     setCompanyResults([]);
@@ -758,6 +762,10 @@ function GeranceForm({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (!isValidExtranetUrl(extranetUrl)) {
+      toast.error("Adresse de l'extranet invalide (ex. https://extranet.syndic.fr/connexion)");
+      return;
+    }
     setSubmitting(true);
     try {
       await onSubmit({
@@ -766,6 +774,8 @@ function GeranceForm({
         services,
         siret,
         responsableLegal,
+        // Fiche sans service syndic : pas d'extranet des copropriétaires.
+        extranetUrl: services.serviceSyndic ? extranetUrl : "",
       });
     } catch (err) {
       toast.error("Échec de l'enregistrement : " + (err as Error).message);
@@ -910,6 +920,24 @@ function GeranceForm({
           onChange={(e) => setSiret(e.target.value)}
         />
       </div>
+      {services.serviceSyndic && (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="ger-extranet">Extranet des copropriétaires</Label>
+          <Input
+            id="ger-extranet"
+            inputMode="url"
+            placeholder="https://extranet.syndic.fr/connexion"
+            className={FIELD_CLASS}
+            value={extranetUrl}
+            onChange={(e) => setExtranetUrl(e.target.value)}
+            aria-invalid={!isValidExtranetUrl(extranetUrl)}
+          />
+          <p className="m-0 text-xs text-muted-foreground">
+            Adresse de la page de connexion. Dans l'app, les propriétaires
+            (option CS avancé) y récupèrent leurs documents dans Konodal.
+          </p>
+        </div>
+      )}
     </>
   );
 
