@@ -72,6 +72,8 @@ function nodoMailState(d: DocumentData): NodoMailState | null {
 const KIND_LABELS: Record<string, string> = {
   bo_message: "Message du backoffice",
   lot_invite: "Invitation à un lot",
+  lot_approved: "Accès au lot approuvé",
+  lot_proof_refused: "Justificatif refusé",
   residence_request_received: "Demande de résidence reçue",
   bo_access: "Accès au backoffice",
   offer_invite: "Offre Konodal",
