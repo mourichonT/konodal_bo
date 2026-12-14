@@ -267,11 +267,13 @@ export type ProDevis = {
   importe: boolean
 }
 
-// Devis envoyés d'une mission (le brouillon reste chez l'entreprise : il
-// n'est pas lisible tant qu'il n'est pas transmis… mais les règles le
-// laissent lire au syndic ; on ne montre que les devis envoyés).
+// Devis envoyés d'une mission : le brouillon reste chez l'entreprise, et les
+// règles le cachent au syndic (audit de sécurité, 2026-12-11). La requête
+// doit donc l'exclure elle-même (statut != brouillon), sinon Firestore la
+// refuse en entier. Trié ensuite par date d'envoi, ici.
 export function subscribeToMissionDevis(missionId: string, onData: (devis: ProDevis[]) => void): Unsubscribe {
-  return onSnapshot(collection(db, "missions", missionId, "devis"), (snap) => {
+  const envoyes = query(collection(db, "missions", missionId, "devis"), where("statut", "!=", "brouillon"))
+  return onSnapshot(envoyes, (snap) => {
     const list = snap.docs
       .map((d) => {
         const x = d.data()
