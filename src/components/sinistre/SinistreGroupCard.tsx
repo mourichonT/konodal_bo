@@ -6,6 +6,7 @@ import {
   Copy,
   FileText,
   Film,
+  Lock,
   Mic,
   Paperclip,
   Pencil,
@@ -22,6 +23,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useAuth } from "@/lib/auth-context"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
 import {
+  closedNotice,
+  deletedByCompany,
   deleteForEveryone,
   deleteForMe,
   EDIT_WINDOW_MS,
@@ -60,6 +63,10 @@ const TOOL = "flex size-7 items-center justify-center rounded-md text-muted-fore
 // soi ou pour tout le monde, photos, vidéos et PDF, coches de lecture,
 // « écrit… » et présence. Les non-lus sont remis à zéro à l'ouverture ; leur
 // mise en avant disparaît dès que la carte a été vue, ou à la réponse.
+// Discussion close par le serveur (closed, demande de l'utilisateur du
+// 2026-12-14 : « Fermer la discussion d'un sinistre terminé pour tout le
+// monde ») : un bandeau à la place de la saisie ; copier et supprimer ses
+// messages restent possibles (firestore.rules).
 export function SinistreGroupCard({
   residenceId,
   mission,
@@ -91,6 +98,7 @@ export function SinistreGroupCard({
   const names = useSinistreDeclarants(residenceId, group?.members ?? [])
   const groupId = mission.groupId
   const member = !!group && !!uid && group.members.includes(uid)
+  const closed = !!group?.closed
 
   useEffect(() => {
     const onError = () => setDenied(true)
@@ -312,6 +320,7 @@ export function SinistreGroupCard({
                 author={nameOf(msg.userIdFrom)}
                 authorRole={role(msg.userIdFrom)}
                 canAct={member}
+                closed={closed}
                 onReact={(emoji) =>
                   void toggleReaction(residenceId, groupId, msg, uid, emoji).catch((err: Error) => toast.error(err.message))
                 }
@@ -328,7 +337,13 @@ export function SinistreGroupCard({
               <span className="ml-0.5 inline-block animate-pulse">…</span>
             </p>
           )}
-          {member && (
+          {member && closed && group && (
+            <p className="flex items-center gap-2 border-t px-5 py-4 text-sm font-medium text-muted-foreground">
+              <Lock className="size-4 shrink-0" />
+              {closedNotice(group)}
+            </p>
+          )}
+          {member && !closed && (
             <form onSubmit={handleSend} className="flex flex-col gap-2 border-t px-5 py-4">
               {(replyTo || editing) && (
                 <div className="flex items-start justify-between gap-3 rounded-lg border-l-4 border-[oklch(45%_0.1_155)] bg-muted/60 px-3 py-2 text-xs">
@@ -442,6 +457,7 @@ function Bubble({
   author,
   authorRole,
   canAct,
+  closed,
   onReact,
   onReply,
   onEdit,
@@ -455,6 +471,8 @@ function Bubble({
   author: string
   authorRole: string
   canAct: boolean
+  // Discussion close : ni réaction, ni réponse, ni modification.
+  closed: boolean
   onReact: (emoji: string) => void
   onReply: () => void
   onEdit: () => void
@@ -463,7 +481,12 @@ function Bubble({
 }) {
   const deleted = msg.deletedForEveryone
   const editable =
-    mine && msg.type === "text" && !deleted && !!msg.timestamp && Date.now() - msg.timestamp.getTime() < EDIT_WINDOW_MS
+    mine &&
+    !closed &&
+    msg.type === "text" &&
+    !deleted &&
+    !!msg.timestamp &&
+    Date.now() - msg.timestamp.getTime() < EDIT_WINDOW_MS
   const readers = Object.values(msg.readBy)
   const readByAll = readers.length > 0 && readers.every(Boolean)
   const reactions = Object.values(msg.reactions)
@@ -506,7 +529,13 @@ function Bubble({
           )}
         >
           {deleted ? (
-            "🚫 Message supprimé"
+            // Retiré par l'administrateur de l'entreprise (message de son
+            // technicien, 2026-12-14).
+            deletedByCompany(msg) ? (
+              "🚫 Message supprimé par l'entreprise"
+            ) : (
+              "🚫 Message supprimé"
+            )
           ) : (
             <>
               {msg.replyTo && (
@@ -548,28 +577,32 @@ function Bubble({
         </div>
         {canAct && !deleted && (
           <div className="flex items-center opacity-0 transition group-hover/bubble:opacity-100 focus-within:opacity-100">
-            <DropdownMenu>
-              <DropdownMenuTrigger className={TOOL} title="Réagir">
-                <SmilePlus className="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align={mine ? "end" : "start"} className="flex w-auto gap-1 p-1.5">
-                {QUICK_REACTIONS.map((emoji) => (
-                  <DropdownMenuItem
-                    key={emoji}
-                    onClick={() => onReact(emoji)}
-                    className={cn(
-                      "flex size-8 items-center justify-center rounded-md p-0 text-lg",
-                      msg.reactions[uid] === emoji && "bg-emerald-100"
-                    )}
-                  >
-                    {emoji}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <button type="button" className={TOOL} title="Répondre" onClick={onReply}>
-              <Reply className="size-4" />
-            </button>
+            {!closed && (
+              <DropdownMenu>
+                <DropdownMenuTrigger className={TOOL} title="Réagir">
+                  <SmilePlus className="size-4" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align={mine ? "end" : "start"} className="flex w-auto gap-1 p-1.5">
+                  {QUICK_REACTIONS.map((emoji) => (
+                    <DropdownMenuItem
+                      key={emoji}
+                      onClick={() => onReact(emoji)}
+                      className={cn(
+                        "flex size-8 items-center justify-center rounded-md p-0 text-lg",
+                        msg.reactions[uid] === emoji && "bg-emerald-100"
+                      )}
+                    >
+                      {emoji}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {!closed && (
+              <button type="button" className={TOOL} title="Répondre" onClick={onReply}>
+                <Reply className="size-4" />
+              </button>
+            )}
             {msg.type === "text" && (
               <button type="button" className={TOOL} title="Copier" onClick={() => void copy()}>
                 <Copy className="size-4" />

@@ -35,6 +35,13 @@ export type SinistreGroup = {
   members: string[]
   msgNum: Record<string, number>
   typingBy: Record<string, boolean>
+  // Discussion close pour tout le monde par le serveur quand la mission est
+  // réalisée ou annulée (demande de l'utilisateur du 2026-12-14 : « Fermer
+  // la discussion d'un sinistre terminé pour tout le monde ») : plus d'envoi,
+  // de réaction ni de modification (firestore.rules).
+  closed: boolean
+  closedAt: Date | null
+  closedReason: string
 }
 
 export type ReplyPreview = {
@@ -58,6 +65,10 @@ export type SinistreGroupMessage = {
   reactions: Record<string, string>
   deletedFor: string[]
   deletedForEveryone: boolean
+  // Qui l'a supprimé pour tous (Konodal Pro, depuis le 2026-12-14) : un autre
+  // que l'auteur, c'est l'administrateur de l'entreprise sur le message de
+  // son technicien.
+  deletedBy: string
   editedAt: Date | null
   replyTo: ReplyPreview | null
 }
@@ -86,6 +97,23 @@ export function previewOf(message: SinistreGroupMessage): string {
   return message.type === "text" ? message.message : MEDIA_LABELS[message.type]
 }
 
+// Bandeau d'une discussion close (2026-12-14) : « Discussion close : le
+// sinistre est terminé depuis le 13/12/2026 » ; mission annulée :
+// « l'intervention est annulée » (le sinistre peut rester ouvert).
+export function closedNotice(group: Pick<SinistreGroup, "closedAt" | "closedReason">): string {
+  const base =
+    group.closedReason === "annulee"
+      ? "Discussion close : l'intervention est annulée"
+      : "Discussion close : le sinistre est terminé"
+  return group.closedAt ? `${base} depuis le ${group.closedAt.toLocaleDateString("fr-FR")}` : base
+}
+
+// Supprimé pour tous par un autre que son auteur : l'entreprise
+// (l'administrateur, sur le message de son technicien ; 2026-12-14).
+export function deletedByCompany(message: SinistreGroupMessage): boolean {
+  return message.deletedForEveryone && !!message.deletedBy && message.deletedBy !== message.userIdFrom
+}
+
 export function subscribeToSinistreGroup(
   residenceId: string,
   groupId: string,
@@ -102,6 +130,9 @@ export function subscribeToSinistreGroup(
         members: (data.members as string[]) ?? [],
         msgNum: (data.msgNum as Record<string, number>) ?? {},
         typingBy: (data.typingBy as Record<string, boolean>) ?? {},
+        closed: data.closed === true,
+        closedAt: toDate(data.closedAt),
+        closedReason: typeof data.closedReason === "string" ? data.closedReason : "",
       })
     },
     onError
@@ -135,6 +166,7 @@ export function subscribeToSinistreGroupMessages(
             reactions: (data.reactions as Record<string, string>) ?? {},
             deletedFor: (data.deletedFor as string[]) ?? [],
             deletedForEveryone: data.deletedForEveryone === true,
+            deletedBy: typeof data.deletedBy === "string" ? data.deletedBy : "",
             editedAt: toDate(data.editedAt),
             replyTo: data.replyToId
               ? {
