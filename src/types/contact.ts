@@ -88,7 +88,9 @@ export type Contact = {
 
 // Konodal Pro (pro.konodal.com), webapp des artisans : état de conformité
 // de l'entreprise (pièces URSSAF, Kbis, assurances…), recopié sur le contact.
-export type ProConformite = "incomplet" | "a_verifier" | "conforme" | "expire"
+// Plus d'état « à vérifier » : chaque pièce est décidée à son dépôt
+// (décision de l'utilisateur, 2026-12-15).
+export type ProConformite = "incomplet" | "conforme" | "expire"
 
 export type ContactPro = {
   entrepriseId: string
@@ -98,7 +100,6 @@ export type ContactPro = {
 
 export const PRO_CONFORMITE_LABELS: Record<ProConformite, string> = {
   incomplet: "Pièces à fournir",
-  a_verifier: "Pièces en vérification",
   conforme: "Conforme",
   expire: "Pièce expirée",
 }
