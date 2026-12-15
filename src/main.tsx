@@ -23,6 +23,10 @@ window.addEventListener('vite:preloadError', (event) => {
 // une correspondance exacte de préfixe), et React Router ne route plus rien.
 const routerBasename = import.meta.env.BASE_URL.replace(/\/$/, '') || '/'
 
+// Publication en cours, visible dans l'inspecteur (<html data-build>) pour
+// savoir quelle version un utilisateur a sous les yeux.
+document.documentElement.dataset.build = __BUILD_ID__
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppErrorBoundary fullPage>

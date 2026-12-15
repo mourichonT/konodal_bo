@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import { useAccountRole } from "@/hooks/useAccountRole"
 import { warmUpNodo } from "@/lib/nodo"
 import { NodoIcon } from "./NodoIcon"
-import { NodoPanel } from "./NodoPanel"
+
+// Panneau (et react-markdown) chargé à la première ouverture seulement
+// (audit du 15/12/2026) : le bouton seul ne pèse presque rien.
+const NodoPanel = lazy(() => import("./NodoPanel").then((m) => ({ default: m.NodoPanel })))
 
 const OPEN_STORAGE_KEY = "nodo-open"
 
@@ -47,7 +50,13 @@ export function NodoLauncher() {
     writeOpen(next)
   }
 
-  if (open) return <NodoPanel onClose={() => toggle(false)} />
+  if (open) {
+    return (
+      <Suspense fallback={null}>
+        <NodoPanel onClose={() => toggle(false)} />
+      </Suspense>
+    )
+  }
 
   return (
     <button

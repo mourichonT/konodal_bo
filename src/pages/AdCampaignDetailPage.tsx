@@ -13,7 +13,6 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { DateInput } from "@/components/DateInput"
 import { subscribeToResidences } from "@/lib/residences"
 import { departmentCodeFromZip, departmentLabel, groupResidencesByDepartment } from "@/lib/departments"
-import { exportElementToPdf } from "@/lib/exportPdf"
 import {
   campaignStatus,
   campaignTimeConsumed,
@@ -258,6 +257,8 @@ export default function AdCampaignDetailPage() {
     if (!reportRef.current || !campaign) return
     setExportingPdf(true)
     try {
+      // jspdf et html2canvas (~0,5 Mo) chargés au clic seulement.
+      const { exportElementToPdf } = await import("@/lib/exportPdf")
       await exportElementToPdf(reportRef.current, `rapport_campagne_${campaign.name || campaign.id}.pdf`)
     } catch (err) {
       toast.error("Échec de l'export PDF : " + (err as Error).message)

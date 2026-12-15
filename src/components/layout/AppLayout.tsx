@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 import { Outlet, useLocation } from "react-router-dom"
 import { Menu } from "lucide-react"
 import logoGreen from "@/assets/logo_transparent-green.png"
@@ -59,7 +59,10 @@ export function AppLayout() {
         <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-8">
           {/* Erreur d'une page : le menu reste là, changer de page l'efface. */}
           <AppErrorBoundary resetKey={location.pathname}>
-            <Outlet />
+            {/* Page chargée à la demande (App.tsx) : le menu reste affiché. */}
+            <Suspense fallback={<p className="text-sm text-muted-foreground">Chargement…</p>}>
+              <Outlet />
+            </Suspense>
           </AppErrorBoundary>
         </main>
       </div>

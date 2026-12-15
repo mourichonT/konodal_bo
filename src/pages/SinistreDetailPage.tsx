@@ -39,7 +39,6 @@ import {
   updateSinistrePriority,
   updateSinistreStatut,
 } from "@/lib/sinistres"
-import { exportElementToPdf, waitForImagesToLoad } from "@/lib/exportPdf"
 import { resolveUsersByUids, subscribeToUser, subscribeToUserLots, type UserLot } from "@/lib/users"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { useAllSinistres } from "@/hooks/useAllSinistres"
@@ -203,6 +202,8 @@ export default function SinistreDetailPage() {
     if (!postId) return
     setExportingPdf(true)
     try {
+      // jspdf et html2canvas (~0,5 Mo) chargés au clic seulement.
+      const { exportElementToPdf, waitForImagesToLoad } = await import("@/lib/exportPdf")
       // La copie hors-écran (ref) ne se monte qu'une fois exportingPdf à
       // true - attend qu'elle existe avant de continuer, la mise en page
       // visible (carrousel) n'est jamais touchée.
