@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react"
+import { useMemo } from "react"
 import { useScopedResidences } from "@/hooks/useScopedResidenceIds"
+import { usePerResidence } from "@/hooks/usePerResidence"
 import { subscribeToResidenceSinistres } from "@/lib/sinistres"
 import type { Sinistre } from "@/types/sinistre"
 
@@ -13,22 +14,12 @@ export type SinistreWithResidence = Sinistre & { residenceName: string }
 // gérance pour un compte agence/agent) - un compte agence/agent n'ouvre
 // donc aucun listener sur une résidence hors périmètre.
 export function useAllSinistres(onError: (message: string) => void) {
-  const [byResidence, setByResidence] = useState<Record<string, Sinistre[]>>({})
   const { residences, loading } = useScopedResidences()
-  const scopedResidences = residences
-
-  useEffect(() => {
-    const unsubscribes = scopedResidences.map((residence) =>
-      subscribeToResidenceSinistres(
-        residence.id,
-        (data) => setByResidence((prev) => ({ ...prev, [residence.id]: data })),
-        (error) =>
-          onError(`Impossible de charger les sinistres de ${residence.name} : ${error.message}`)
-      )
-    )
-    return () => unsubscribes.forEach((unsub) => unsub())
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopedResidences])
+  // Une écoute par résidence, stable tant que la liste des ids ne change pas
+  // (usePerResidence).
+  const byResidence = usePerResidence(residences, subscribeToResidenceSinistres, (name, error) =>
+    onError(`Impossible de charger les sinistres de ${name} : ${error.message}`)
+  )
 
   const residenceNameById = useMemo(
     () => new Map(residences.map((r) => [r.id, r.name])),

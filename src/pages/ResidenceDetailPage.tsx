@@ -51,6 +51,7 @@ import {
   updateResidenceGeranceRef,
   type ResidenceInput,
 } from "@/lib/residences"
+import { mergeEditedRows } from "@/lib/mergeEditedRows"
 import {
   createStructure,
   deleteStructure,
@@ -1290,6 +1291,12 @@ type LotRow = {
   isHidden: boolean
 }
 
+// Champs du tableau enregistrés par persistRow (saisie différée ou
+// immédiate) : gardés tels que saisis tant que la ligne n'est pas partie en
+// base (mergeEditedRows). parentLotId et isHidden ont leur propre écriture
+// immédiate.
+const EDITED_LOT_FIELDS = ["refLot", "batiment", "lot", "typeLot", "isLinkable", "tantiemes"] as const
+
 function matchesLotSearch(row: LotRow, search: string): boolean {
   const trimmed = search.trim().toLowerCase()
   if (!trimmed) return true
@@ -1315,6 +1322,10 @@ function LotsSection({
   // périmé au moment où le timer se déclenche.
   const rowsRef = useRef<LotRow[]>([])
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  // Lignes modifiées dont la saisie n'est pas encore partie en base (en
+  // attente de la pause de 600 ms, incomplète ou en conflit) : un instantané
+  // Firestore ne les écrase pas (mergeEditedRows).
+  const dirtyKeys = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     rowsRef.current = rows
@@ -1350,24 +1361,28 @@ function LotsSection({
     return subscribeToLots(
       residenceId,
       (lots) => {
-        // Remplacement complet : chaque lot affiché est désormais toujours
-        // persisté dès sa création (addRow), plus de brouillon local sans id
-        // à préserver entre deux synchronisations Firestore.
-        setRows(
-          lots.map((lot) => ({
-            key: lot.id,
-            id: lot.id,
-            refLot: lot.refLot,
-            batiment: lot.batiment,
-            lot: lot.lot,
-            typeLot: lot.typeLot,
-            isLinkable: lot.isLinkable,
-            idProprietaire: lot.idProprietaire,
-            parentLotId: lot.parentLotId ?? null,
-            tantiemes: lot.tantiemes,
-            isHidden: lot.isHidden === true,
-          }))
-        )
+        // Chaque lot affiché est persisté dès sa création (addRow) : la base
+        // fait foi, sauf pour les lignes en cours de saisie. L'enregistrement
+        // d'une ligne renvoie toute la liste (compensation de latence) : sans
+        // la fusion, la saisie en cours sur une autre ligne était écrasée.
+        const serverRows: LotRow[] = lots.map((lot) => ({
+          key: lot.id,
+          id: lot.id,
+          refLot: lot.refLot,
+          batiment: lot.batiment,
+          lot: lot.lot,
+          typeLot: lot.typeLot,
+          isLinkable: lot.isLinkable,
+          idProprietaire: lot.idProprietaire,
+          parentLotId: lot.parentLotId ?? null,
+          tantiemes: lot.tantiemes,
+          isHidden: lot.isHidden === true,
+        }))
+        setRows((prev) => {
+          const next = mergeEditedRows(prev, serverRows, dirtyKeys.current, EDITED_LOT_FIELDS)
+          rowsRef.current = next
+          return next
+        })
         setLoading(false)
       },
       (error) => {
@@ -1425,9 +1440,14 @@ function LotsSection({
       order: rowsRef.current.findIndex((r) => r.key === key),
       tantiemes: row.tantiemes,
     }
+    // La saisie part en base : l'instantané de cette écriture porte ces
+    // valeurs. Une frappe pendant l'écriture remarque la ligne (updateRow).
+    dirtyKeys.current.delete(key)
     try {
       await updateLot(residenceId, row.id, input)
     } catch (err) {
+      // Écriture refusée : la saisie reste affichée, pas remplacée par la base.
+      dirtyKeys.current.add(key)
       toast.error("Échec de l'enregistrement : " + (err as Error).message)
     }
   }
@@ -1490,6 +1510,7 @@ function LotsSection({
       rowsRef.current = next
       return next
     })
+    dirtyKeys.current.add(key)
     schedulePersist(key, options?.immediate ?? false)
   }
 
@@ -1502,6 +1523,7 @@ function LotsSection({
     }
     if (!row.id) return
     clearTimeout(saveTimers.current[row.key])
+    dirtyKeys.current.delete(row.key)
     try {
       await deleteLot(residenceId, row.id)
       toast.success("Lot supprimé")

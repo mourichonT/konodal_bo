@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { initializeFirestore, memoryLocalCache, memoryLruGarbageCollector } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getFunctions } from "firebase/functions";
 
@@ -44,7 +44,15 @@ export const auth = getAuth(app);
 // d'action Firebase (reset de mot de passe...) et le lang= du lien généré
 // suivent la langue du navigateur de l'utilisateur (souvent "en").
 auth.languageCode = "fr";
-export const db = getFirestore(app);
+// Cache mémoire LRU (40 Mo par défaut) au lieu du ramasse-miettes immédiat :
+// un document lu reste en mémoire après la fermeture de son écoute, et la
+// rouvrir (retour sur une page, changement d'onglet de la fiche résidence)
+// l'affiche sans attendre le réseau ; le serveur ne renvoie alors que ce
+// qui a changé depuis (reprise de la cible, audit du 15/12/2026). Rien
+// n'est écrit sur le disque.
+export const db = initializeFirestore(app, {
+  localCache: memoryLocalCache({ garbageCollector: memoryLruGarbageCollector() }),
+});
 export const storage = getStorage(app);
 // Région "europe-west9" : région globale du codebase functions_python
 // (options.set_global_options(region="europe-west9") dans konodal_app/functions_python/main.py)

@@ -8,7 +8,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useScopedResidences } from "@/hooks/useScopedResidenceIds"
-import { POST_TYPE_LABELS, subscribeToResidencePosts, type ContentPost } from "@/lib/contentPosts"
+import { usePerResidence } from "@/hooks/usePerResidence"
+import { POST_TYPE_LABELS, subscribeToResidencePosts } from "@/lib/contentPosts"
 import { resolveUserInfos } from "@/lib/users"
 
 // Contenus > Posts (superAdmin) : toutes les publications de toutes les
@@ -22,7 +23,6 @@ const PAGE_SIZE = 50
 
 export default function ContentPostsPage() {
   const { residences, loading } = useScopedResidences()
-  const [byResidence, setByResidence] = useState<Record<string, ContentPost[]>>({})
   const [authors, setAuthors] = useState<Map<string, string>>(new Map())
   const [superAdmins, setSuperAdmins] = useState<Set<string>>(new Set())
   const [resolvedKey, setResolvedKey] = useState("")
@@ -32,16 +32,11 @@ export default function ContentPostsPage() {
   const [limit, setLimit] = useState(PAGE_SIZE)
   const [opened, setOpened] = useState<ContentPostRef | null>(null)
 
-  useEffect(() => {
-    const unsubscribes = residences.map((residence) =>
-      subscribeToResidencePosts(
-        residence.id,
-        (posts) => setByResidence((prev) => ({ ...prev, [residence.id]: posts })),
-        (error) => toast.error(`Publications de ${residence.name} illisibles : ${error.message}`)
-      )
-    )
-    return () => unsubscribes.forEach((unsub) => unsub())
-  }, [residences])
+  // Une écoute par résidence, stable tant que la liste des ids ne change pas
+  // (usePerResidence).
+  const byResidence = usePerResidence(residences, subscribeToResidencePosts, (name, error) =>
+    toast.error(`Publications de ${name} illisibles : ${error.message}`)
+  )
 
   const residenceName = useMemo(() => new Map(residences.map((r) => [r.id, r.name])), [residences])
   const allPosts = useMemo(

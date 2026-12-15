@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 import { useAuth } from "@/lib/auth-context"
 import { subscribeToUser } from "@/lib/users"
 import { subscribeToGerances } from "@/lib/gerances"
+import { idsKey } from "@/hooks/usePerResidence"
 import type { Gerance, ServiceType } from "@/types/gerance"
 
 export type AccountRole = {
@@ -48,7 +49,11 @@ export function useAccountRole(): AccountRole {
       user.uid,
       (konodalUser) => {
         setAccountType(konodalUser?.accountType ?? null)
-        setProResidenceIds(konodalUser?.proResidenceIds ?? [])
+        // Même tableau tant que la liste ne change pas : la fiche du compte
+        // bouge souvent (lastSeen, préférences…) et un nouveau tableau à
+        // chaque instantané relançait les écoutes qui en dépendent.
+        const next = konodalUser?.proResidenceIds ?? []
+        setProResidenceIds((prev) => (idsKey(prev) === idsKey(next) ? prev : next))
         setUserLoading(false)
       },
       () => {

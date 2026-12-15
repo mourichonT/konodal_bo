@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { useAccountRole } from "@/hooks/useAccountRole"
+import { idsKey } from "@/hooks/usePerResidence"
 import { subscribeToResidences, subscribeToResidencesForGerance } from "@/lib/residences"
 import type { Residence } from "@/types/residence"
 
@@ -66,10 +67,18 @@ export function useScopedResidences(): {
 // toute la requête array-contains-any.
 export function useScopedResidenceIds(): ScopedResidenceIds {
   const { residences, isUnrestricted, proResidenceIds, loading } = useScopedResidences()
-  const scopedResidenceIds = useMemo(() => {
-    if (isUnrestricted && !loading) return null
+  // Clé texte des ids (null = pas de restriction) : le Set ne change que si
+  // la liste change, pas à chaque instantané de la collection residences
+  // (totalLot, csmembers…), sans quoi les écoutes des pages qui en
+  // dépendent (tableau de bord, utilisateurs) se relançaient à chaque fois.
+  let scopedKey: string | null = null
+  if (!isUnrestricted || loading) {
     const allowed = new Set(proResidenceIds)
-    return new Set(residences.map((r) => r.id).filter((id) => allowed.has(id)))
-  }, [residences, isUnrestricted, proResidenceIds, loading])
+    scopedKey = idsKey(residences.map((r) => r.id).filter((id) => allowed.has(id)))
+  }
+  const scopedResidenceIds = useMemo(
+    () => (scopedKey === null ? null : new Set(scopedKey ? scopedKey.split(",") : [])),
+    [scopedKey]
+  )
   return { scopedResidenceIds, loading }
 }

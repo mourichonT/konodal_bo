@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react"
+import { useMemo } from "react"
 import { useScopedResidences } from "@/hooks/useScopedResidenceIds"
+import { usePerResidence } from "@/hooks/usePerResidence"
 import { subscribeToResidenceEvents } from "@/lib/events"
 import type { ResidenceEvent } from "@/types/event"
 
@@ -13,22 +14,12 @@ export type EventWithResidence = ResidenceEvent & { residenceName: string }
 // Périmètre RBAC : résidences de useScopedResidences (portefeuille de la
 // gérance pour un compte agence/agent, jamais lues au-delà).
 export function useAllEvents(onError: (message: string) => void) {
-  const [byResidence, setByResidence] = useState<Record<string, ResidenceEvent[]>>({})
   const { residences, loading } = useScopedResidences()
-  const scopedResidences = residences
-
-  useEffect(() => {
-    const unsubscribes = scopedResidences.map((residence) =>
-      subscribeToResidenceEvents(
-        residence.id,
-        (data) => setByResidence((prev) => ({ ...prev, [residence.id]: data })),
-        (error) =>
-          onError(`Impossible de charger les events de ${residence.name} : ${error.message}`)
-      )
-    )
-    return () => unsubscribes.forEach((unsub) => unsub())
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopedResidences])
+  // Une écoute par résidence, stable tant que la liste des ids ne change pas
+  // (usePerResidence).
+  const byResidence = usePerResidence(residences, subscribeToResidenceEvents, (name, error) =>
+    onError(`Impossible de charger les events de ${name} : ${error.message}`)
+  )
 
   const residenceNameById = useMemo(
     () => new Map(residences.map((r) => [r.id, r.name])),
