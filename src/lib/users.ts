@@ -13,6 +13,7 @@ import {
   where,
   type DocumentData,
   type DocumentSnapshot,
+  type Query,
   type Unsubscribe,
 } from "firebase/firestore"
 import type { User as FirebaseUser } from "firebase/auth"
@@ -147,12 +148,26 @@ export function subscribeToUsersInScope(
     onData([])
     return () => {}
   }
-  const chunks: string[][] = []
-  for (let i = 0; i < residenceIds.length; i += 30) chunks.push(residenceIds.slice(i, i + 30))
-  const queries = chunks.flatMap((chunk) => [
+  const queries = chunksOf30(residenceIds).flatMap((chunk) => [
     query(usersCollection, where("memberResidencesIds", "array-contains-any", chunk)),
     query(usersCollection, where("pendingLotResidenceIds", "array-contains-any", chunk)),
   ])
+  return subscribeToMergedUsers(queries, onData, onError)
+}
+
+function chunksOf30(ids: string[]): string[][] {
+  const chunks: string[][] = []
+  for (let i = 0; i < ids.length; i += 30) chunks.push(ids.slice(i, i + 30))
+  return chunks
+}
+
+// Comptes renvoyés par plusieurs requêtes, sans doublon, une fois que toutes
+// ont répondu.
+function subscribeToMergedUsers(
+  queries: Query<DocumentData>[],
+  onData: (users: KonodalUser[]) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
   const resultsByQuery: Map<string, KonodalUser>[] = queries.map(() => new Map())
   const received = queries.map(() => false)
   const emit = () => {
@@ -173,6 +188,28 @@ export function subscribeToUsersInScope(
     )
   )
   return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
+}
+
+// Pastilles "Utilisateurs" du superAdmin (usePendingUsersCount) : seuls les
+// comptes qui attendent quelque chose sont lus, plus toute la collection.
+// - un lot en attente dans une des résidences : pendingLotResidenceIds,
+//   par array-contains-any (index automatique des tableaux ; une égalité
+//   sur le tableau entier demanderait un index à créer) ;
+// - une certification en attente ;
+// - une réponse à un mail Konodal pas encore lue (unreadEmailReplies).
+export function subscribeToUsersAwaitingAction(
+  residenceIds: string[],
+  onData: (users: KonodalUser[]) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
+  const queries = [
+    ...chunksOf30(residenceIds).map((chunk) =>
+      query(usersCollection, where("pendingLotResidenceIds", "array-contains-any", chunk))
+    ),
+    query(usersCollection, where("certificationStatus", "==", "pending")),
+    query(usersCollection, where("unreadEmailReplies", ">", 0)),
+  ]
+  return subscribeToMergedUsers(queries, onData, onError)
 }
 
 // Identité (audit sécurité point 9, étape 3) : date/lieu de naissance,

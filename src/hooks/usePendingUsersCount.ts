@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
-import { subscribeToUsers } from "@/lib/users"
+import { subscribeToUsersAwaitingAction } from "@/lib/users"
 import { useAccountRole } from "@/hooks/useAccountRole"
+import { useScopedResidences } from "@/hooks/useScopedResidenceIds"
+import { idsKey } from "@/hooks/usePerResidence"
 import type { KonodalUser } from "@/types/user"
 
 // Pastille sidebar "Utilisateurs" : nombre de comptes ayant au moins une
@@ -22,17 +24,22 @@ import type { KonodalUser } from "@/types/user"
 // fois même s'il a les deux.
 // unreadReplies : comptes ayant une réponse à un mail Konodal pas encore lue
 // (unreadEmailReplies, pastille bleue à côté), même abonnement.
+// Seuls ces comptes sont lus (subscribeToUsersAwaitingAction), plus toute la
+// collection users ; les lots en attente sont cherchés dans les résidences
+// existantes, une fois leur liste chargée.
 export function usePendingUsersCount(): { pending: number; unreadReplies: number } {
   const [users, setUsers] = useState<KonodalUser[]>([])
   const { isSuperAdmin } = useAccountRole()
+  const { residences, loading: residencesLoading } = useScopedResidences()
+  const residenceKey = idsKey(residences.map((r) => r.id))
 
   useEffect(() => {
-    if (!isSuperAdmin) {
+    if (!isSuperAdmin || residencesLoading) {
       setUsers([])
       return
     }
-    return subscribeToUsers(setUsers, () => {})
-  }, [isSuperAdmin])
+    return subscribeToUsersAwaitingAction(residenceKey ? residenceKey.split(",") : [], setUsers, () => {})
+  }, [isSuperAdmin, residencesLoading, residenceKey])
 
   return useMemo(() => {
     const residents = users.filter((u) => (u.accountType || "utilisateur") === "utilisateur" && u.signupCompleted)

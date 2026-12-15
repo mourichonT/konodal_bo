@@ -22,7 +22,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useAllCommunications, type CommunicationWithResidence } from "@/hooks/useAllCommunications"
-import { useCommentStats } from "@/hooks/useCommentCount"
+import { useServerCount } from "@/hooks/useServerCount"
 import { useTableSort } from "@/hooks/useTableSort"
 import { ClickableTableRow } from "@/components/ClickableTableRow"
 import { SortableTableHead } from "@/components/SortableTableHead"
@@ -380,7 +380,7 @@ function CommunicationRow({
   showTitle?: boolean
   nested?: boolean
 }) {
-  const commentStats = useCommentStats(communication.residenceId, communication.id)
+  const commentCount = useServerCount(communication.residenceId, communication.id, "comments")
   const uniqueViewCount = useUniqueViewCount(communication.residenceId, communication.id)
 
   return (
@@ -408,7 +408,7 @@ function CommunicationRow({
       <TableCell>
         <div className="flex items-center gap-1 text-sm text-muted-foreground">
           <MessageCircle className="size-3.5" />
-          {commentStats.count}
+          {commentCount}
         </div>
       </TableCell>
       <TableCell>
