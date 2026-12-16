@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 
 export type SortDirection = "asc" | "desc"
 export type SortKind = "text" | "date" | "number"
@@ -15,6 +15,14 @@ type SortColumnDef<T> = {
   first?: SortDirection
 }
 type SortColumn<T> = ((row: T) => SortValue) | SortColumnDef<T>
+
+type SortCache<T, K> = {
+  rows: T[]
+  key: K
+  direction: SortDirection
+  keys: (string | number | null)[]
+  sorted: T[]
+}
 
 export type SortHeadProps = {
   direction: SortDirection | null
@@ -47,17 +55,31 @@ function kindOf(value: SortValue): SortKind {
   return typeof value === "number" ? "number" : "text"
 }
 
+// Comparaison du français (chiffres dans l'ordre numérique, sans tenir
+// compte des accents ni de la casse), créée une fois : localeCompare avec
+// ces options en recréait une à chaque comparaison, soit des milliers par
+// tri d'une longue liste.
+const FRENCH = new Intl.Collator("fr", { numeric: true, sensitivity: "base" })
+
 /** Tri stable de rows selon value ; valeurs vides en dernier dans les deux sens. */
 export function sortRows<T>(rows: T[], value: (row: T) => SortValue, direction: SortDirection): T[] {
+  return sortByKeys(
+    rows,
+    rows.map((row) => normalize(value(row))),
+    direction
+  )
+}
+
+function sortByKeys<T>(rows: T[], keys: (string | number | null)[], direction: SortDirection): T[] {
   const factor = direction === "asc" ? 1 : -1
   return rows
-    .map((row) => ({ row, key: normalize(value(row)) }))
+    .map((row, i) => ({ row, key: keys[i] }))
     .sort((a, b) => {
       if (a.key == null || b.key == null) return a.key == null ? (b.key == null ? 0 : 1) : -1
       const diff =
         typeof a.key === "number" && typeof b.key === "number"
           ? a.key - b.key
-          : String(a.key).localeCompare(String(b.key), "fr", { numeric: true, sensitivity: "base" })
+          : FRENCH.compare(String(a.key), String(b.key))
       return diff * factor
     })
     .map(({ row }) => row)
@@ -86,7 +108,31 @@ export function useTableSort<T, K extends string>(rows: T[], columns: Record<K, 
     return "text"
   }
 
-  const sortedRows = sort ? sortRows(rows, accessor(sort.key).value, sort.direction) : rows
+  // Tri refait seulement si les lignes, la colonne, le sens ou les valeurs
+  // triées changent : sinon le tableau trié précédent est rendu tel quel
+  // (même objet), et les lignes mémoïsées des pages ne se redessinent pas à
+  // chaque frappe dans une recherche. Les valeurs sont relues à chaque rendu
+  // (sans trier), une colonne pouvant dépendre d'autre chose que la ligne
+  // (nom de résidence chargé ensuite...).
+  const cache = useRef<SortCache<T, K> | null>(null)
+  let sortedRows = rows
+  if (sort) {
+    const value = accessor(sort.key).value
+    const keys = rows.map((row) => normalize(value(row)))
+    const previous = cache.current
+    if (
+      previous &&
+      previous.rows === rows &&
+      previous.key === sort.key &&
+      previous.direction === sort.direction &&
+      previous.keys.every((k, i) => k === keys[i])
+    ) {
+      sortedRows = previous.sorted
+    } else {
+      sortedRows = sortByKeys(rows, keys, sort.direction)
+      cache.current = { rows, key: sort.key, direction: sort.direction, keys, sorted: sortedRows }
+    }
+  }
 
   const headProps = (key: K): SortHeadProps => {
     const column = accessor(key)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { Inbox, PenSquare, Search } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
@@ -62,14 +62,20 @@ export default function MessagesPage() {
     : null
   const selectedKey = params.get("mail")
 
-  function update(changes: Record<string, string | null>) {
-    const next = new URLSearchParams(params)
-    for (const [key, value] of Object.entries(changes)) {
-      if (value === null) next.delete(key)
-      else next.set(key, value)
-    }
-    setParams(next, { replace: true })
-  }
+  // Stable tant que l'URL ne change pas (une frappe dans la recherche ne la
+  // change pas) : la liste mémoïsée (MailList) ne se redessine pas pour rien.
+  const update = useCallback(
+    (changes: Record<string, string | null>) => {
+      const next = new URLSearchParams(params)
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null) next.delete(key)
+        else next.set(key, value)
+      }
+      setParams(next, { replace: true })
+    },
+    [params, setParams]
+  )
+  const selectMail = useCallback((mail: ResidenceMail) => update({ mail: mail.key }), [update])
 
   // Ctrl K (⌘K) : recherche, comme dans la GED.
   useEffect(() => {
@@ -108,11 +114,17 @@ export default function MessagesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uidsKey])
 
-  const residenceName = (id: string) => residences.find((r) => r.id === id)?.name ?? "Résidence"
-  const senderName = (mail: ResidenceMail) =>
-    mail.kind === "syndic"
-      ? (mail.repliedBy?.name ?? "Syndic")
-      : (mail.residentUid && names[mail.residentUid]) || "Résident"
+  // Noms des résidences par id : la liste et la recherche les demandent pour
+  // chaque mail (un find dans toutes les résidences à chaque fois avant).
+  const residenceNames = useMemo(() => new Map(residences.map((r) => [r.id, r.name])), [residences])
+  const residenceName = useCallback((id: string) => residenceNames.get(id) ?? "Résidence", [residenceNames])
+  const senderName = useCallback(
+    (mail: ResidenceMail) =>
+      mail.kind === "syndic"
+        ? (mail.repliedBy?.name ?? "Syndic")
+        : (mail.residentUid && names[mail.residentUid]) || "Résident",
+    [names]
+  )
 
   // Réponse depuis le BO : l'agence et ses agents, selon le réglage de
   // l'agence (actif par défaut) ; le superAdmin consulte seulement.
@@ -138,34 +150,55 @@ export default function MessagesPage() {
   }, [mails])
 
   const scoped = useMemo(() => mails.filter((m) => !residenceId || m.residenceId === residenceId), [mails, residenceId])
-  const tabMails = scoped.filter(inTab)
-  const q = fold(search.trim())
-  const listed = tabMails.filter((mail) => {
-    const statuses = FILTER_STATUSES[filter]
-    if (statuses && !statuses.includes(mail.status)) return false
-    if (filter === "urgent" && !mail.nodo?.urgent) return false
-    if (category && mail.nodo?.category !== category) return false
-    if (filter === "residents" && mail.kind !== "resident") return false
-    if (filter === "syndic" && mail.kind !== "syndic") return false
-    if (!q) return true
-    return fold(
-      [
-        mail.topic,
-        senderName(mail),
-        mailPlainText(mail),
-        mail.nodo?.answer,
-        mail.lotLabel,
-        residenceName(mail.residenceId),
-      ]
-        .filter(Boolean)
-        .join(" ")
-    ).includes(q)
-  })
-  // Un message urgent reste en tête tant que l'agence ne l'a pas ouvert.
-  const ordered = [
-    ...listed.filter((m) => m.nodo?.urgent && m.unreadByAgency),
-    ...listed.filter((m) => !(m.nodo?.urgent && m.unreadByAgency)),
-  ]
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const tabMails = useMemo(() => scoped.filter(inTab), [scoped, tab])
+  // Texte cherchable de chaque mail (sujet, expéditeur, corps sans HTML,
+  // réponse de Nodo, lot, résidence), préparé une fois par liste de mails et
+  // seulement pendant une recherche : avant, le HTML de chaque mail repassait
+  // par 7 expressions régulières puis la normalisation à chaque frappe. La
+  // recherche suit la frappe juste après (useDeferredValue).
+  const deferredSearch = useDeferredValue(search)
+  const q = fold(deferredSearch.trim())
+  const searching = q !== ""
+  const searchTexts = useMemo(() => {
+    if (!searching) return null
+    return new Map(
+      mails.map((mail) => [
+        mail.key,
+        fold(
+          [
+            mail.topic,
+            senderName(mail),
+            mailPlainText(mail),
+            mail.nodo?.answer,
+            mail.lotLabel,
+            residenceName(mail.residenceId),
+          ]
+            .filter(Boolean)
+            .join(" ")
+        ),
+      ])
+    )
+  }, [searching, mails, senderName, residenceName])
+  // Même tableau tant que le résultat ne change pas : la frappe elle-même ne
+  // redessine plus la liste (ni ses aperçus), seulement le champ.
+  const ordered = useMemo(() => {
+    const listed = tabMails.filter((mail) => {
+      const statuses = FILTER_STATUSES[filter]
+      if (statuses && !statuses.includes(mail.status)) return false
+      if (filter === "urgent" && !mail.nodo?.urgent) return false
+      if (category && mail.nodo?.category !== category) return false
+      if (filter === "residents" && mail.kind !== "resident") return false
+      if (filter === "syndic" && mail.kind !== "syndic") return false
+      if (!q) return true
+      return (searchTexts?.get(mail.key) ?? "").includes(q)
+    })
+    // Un message urgent reste en tête tant que l'agence ne l'a pas ouvert.
+    return [
+      ...listed.filter((m) => m.nodo?.urgent && m.unreadByAgency),
+      ...listed.filter((m) => !(m.nodo?.urgent && m.unreadByAgency)),
+    ]
+  }, [tabMails, filter, category, q, searchTexts])
 
   const byKey = useMemo(() => new Map(mails.map((m) => [m.key, m])), [mails])
   const selected = mails.find((m) => m.key === selectedKey) ?? null
@@ -361,7 +394,7 @@ export default function MessagesPage() {
                 <MailList
                   mails={ordered}
                   selectedKey={selectedKey}
-                  onSelect={(mail) => update({ mail: mail.key })}
+                  onSelect={selectMail}
                   senderName={senderName}
                   residenceName={residenceName}
                   showResidence={!residenceId}

@@ -1,3 +1,4 @@
+import { memo } from "react"
 import { Avatar, Pill } from "@/components/agency/agencyUi"
 import { NodoIcon } from "@/components/nodo/NodoIcon"
 import { formatListDate, MAIL_CATEGORY_LABELS, MAIL_STATUS } from "@/components/messages/mailStatus"
@@ -7,7 +8,9 @@ import { cn } from "@/lib/utils"
 
 // Colonne du milieu de la page Messages : un mail par ligne, du plus récent
 // au plus ancien (expéditeur, date, résidence et lot, aperçu, statut).
-export function MailList({
+// Mémoïsée : une frappe dans la recherche ne la redessine que si le
+// résultat change (aperçus recalculés pour chaque mail sinon).
+export const MailList = memo(function MailList({
   mails,
   selectedKey,
   onSelect,
@@ -111,4 +114,4 @@ export function MailList({
       })}
     </ul>
   )
-}
+})

@@ -268,6 +268,21 @@ export function subscribeToUser(
   )
 }
 
+// Fiche users/{uid} seule, sans la sous-fiche d'identité : rôle, périmètre,
+// photo du compte connecté. subscribeToUser relit private/identity (une
+// lecture de plus) à chaque instantané.
+export function subscribeToUserDoc(
+  uid: string,
+  onData: (user: KonodalUser | null) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(usersCollection, uid),
+    (snapshot) => onData(snapshot.exists() ? toKonodalUser(snapshot) : null),
+    onError
+  )
+}
+
 // Réservé aux comptes superAdmin côté firestore.rules (users/{uid}.update) -
 // un résident/bailleur ne peut jamais modifier isApproved lui-même. Approuver
 // efface un éventuel motif de refus précédent (deleteField, pas juste "").

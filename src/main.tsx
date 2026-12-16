@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { Toaster } from '@/components/ui/sonner'
 import { AuthProvider } from '@/lib/auth-context'
+import { AccountScopeProvider } from '@/components/AccountScopeProvider'
 import { AppErrorBoundary } from '@/components/AppErrorBoundary'
 import { reloadForNewVersion } from '@/lib/staleBuild'
 import './index.css'
@@ -32,7 +33,9 @@ createRoot(document.getElementById('root')!).render(
     <AppErrorBoundary fullPage>
       <BrowserRouter basename={routerBasename}>
         <AuthProvider>
-          <App />
+          <AccountScopeProvider>
+            <App />
+          </AccountScopeProvider>
           <Toaster />
         </AuthProvider>
       </BrowserRouter>
