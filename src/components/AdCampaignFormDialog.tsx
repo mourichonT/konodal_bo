@@ -112,102 +112,110 @@ export function AdCampaignFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl md:max-w-5xl">
         <form onSubmit={handleSubmit} className="flex max-h-[calc(100vh-3rem)] min-w-0 flex-col gap-4">
           <DialogHeader className="border-b border-[oklch(95%_0.003_100)] pb-4">
             <span className="text-[11.5px] font-bold tracking-wide text-primary uppercase">Publicité</span>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
 
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden pr-4 pl-[5px]">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ad-advertiser">Annonceur</Label>
-              <Input
-                id="ad-advertiser"
-                required
-                list="ad-advertiser-suggestions"
-                placeholder="Ex : Boulangerie Martin"
-                value={advertiser}
-                onChange={(e) => setAdvertiser(e.target.value)}
-              />
-              <datalist id="ad-advertiser-suggestions">
-                {advertiserSuggestions.map((a) => (
-                  <option key={a} value={a} />
-                ))}
-              </datalist>
-            </div>
-            <div className="grid grid-cols-[1.3fr_1fr] gap-3.5">
+          {/* Deux colonnes à partir de md : la campagne à gauche, les résidences
+              ciblées à droite sur toute la hauteur (la liste, longue, était
+              coincée en bas de la modale). En dessous de md, une seule colonne
+              qui défile : la carte des résidences y garde sa hauteur (shrink-0),
+              sinon, en overflow-hidden, elle se tassait jusqu'à ne plus montrer
+              que son en-tête. */}
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden pr-4 pl-[5px] md:grid md:h-[min(680px,calc(100vh-12rem))] md:grid-cols-2 md:gap-6 md:overflow-hidden md:pr-1">
+            <div className="flex flex-col gap-4 md:min-h-0 md:overflow-y-auto md:pr-3 md:pb-1">
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="ad-name">Nom de la campagne</Label>
+                <Label htmlFor="ad-advertiser">Annonceur</Label>
                 <Input
-                  id="ad-name"
+                  id="ad-advertiser"
                   required
-                  placeholder="Ex : Promo été 2026"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  list="ad-advertiser-suggestions"
+                  placeholder="Ex : Boulangerie Martin"
+                  value={advertiser}
+                  onChange={(e) => setAdvertiser(e.target.value)}
                 />
+                <datalist id="ad-advertiser-suggestions">
+                  {advertiserSuggestions.map((a) => (
+                    <option key={a} value={a} />
+                  ))}
+                </datalist>
               </div>
+              <div className="grid grid-cols-[1.3fr_1fr] gap-3.5">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="ad-name">Nom de la campagne</Label>
+                  <Input
+                    id="ad-name"
+                    required
+                    placeholder="Ex : Promo été 2026"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="ad-url">
+                    Lien cible <span className="font-medium text-muted-foreground">(optionnel)</span>
+                  </Label>
+                  <Input
+                    id="ad-url"
+                    type="url"
+                    placeholder="https://…"
+                    value={targetUrl}
+                    onChange={(e) => setTargetUrl(e.target.value)}
+                  />
+                </div>
+              </div>
+
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="ad-url">
-                  Lien cible <span className="font-medium text-muted-foreground">(optionnel)</span>
+                <Label htmlFor="ad-image">
+                  Image <span className="font-medium text-muted-foreground">(format carré recommandé)</span>
                 </Label>
-                <Input
-                  id="ad-url"
-                  type="url"
-                  placeholder="https://…"
-                  value={targetUrl}
-                  onChange={(e) => setTargetUrl(e.target.value)}
+                <label
+                  htmlFor="ad-image"
+                  className="flex cursor-pointer flex-col items-center gap-3 rounded-[14px] border-[1.5px] border-dashed border-input p-6 text-center text-muted-foreground hover:border-primary/50 hover:bg-[oklch(98%_0.003_100)]"
+                >
+                  <div className="flex size-[52px] shrink-0 items-center justify-center overflow-hidden rounded-[12px] bg-[oklch(93%_0.05_150)]">
+                    {imageFile ? (
+                      <img src={URL.createObjectURL(imageFile)} alt="" className="size-full object-cover" />
+                    ) : imageUrl ? (
+                      <img src={imageUrl} alt="" className="size-full object-cover" />
+                    ) : (
+                      <ImagePlus className="size-5 text-[oklch(38%_0.09_155)]" />
+                    )}
+                  </div>
+                  <div className="text-[12.5px] font-semibold">
+                    {imageFile?.name ?? (imageUrl ? "Remplacer l'image" : "Choisir une image")}
+                    <br />
+                    <span className="font-medium text-muted-foreground">PNG/JPG, 2 Mo max</span>
+                  </div>
+                </label>
+                <input
+                  id="ad-image"
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
                 />
               </div>
-            </div>
 
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ad-image">
-                Image <span className="font-medium text-muted-foreground">(format carré recommandé)</span>
-              </Label>
-              <label
-                htmlFor="ad-image"
-                className="flex cursor-pointer flex-col items-center gap-3 rounded-[14px] border-[1.5px] border-dashed border-input p-6 text-center text-muted-foreground hover:border-primary/50 hover:bg-[oklch(98%_0.003_100)]"
-              >
-                <div className="flex size-[52px] shrink-0 items-center justify-center overflow-hidden rounded-[12px] bg-[oklch(93%_0.05_150)]">
-                  {imageFile ? (
-                    <img src={URL.createObjectURL(imageFile)} alt="" className="size-full object-cover" />
-                  ) : imageUrl ? (
-                    <img src={imageUrl} alt="" className="size-full object-cover" />
-                  ) : (
-                    <ImagePlus className="size-5 text-[oklch(38%_0.09_155)]" />
-                  )}
+              <div className="flex flex-col gap-2 rounded-[14px] border border-[oklch(94%_0.005_100)] bg-[oklch(98%_0.003_100)] p-[14px_16px]">
+                <Label>Période de diffusion</Label>
+                <div className="flex items-center gap-2.5">
+                  <span className="text-[13px] font-semibold text-muted-foreground">Du</span>
+                  <DateInput value={startDate} onChange={setStartDate} />
+                  <span className="text-[13px] font-semibold text-muted-foreground">au</span>
+                  <DateInput value={endDate} onChange={setEndDate} />
                 </div>
-                <div className="text-[12.5px] font-semibold">
-                  {imageFile?.name ?? (imageUrl ? "Remplacer l'image" : "Choisir une image")}
-                  <br />
-                  <span className="font-medium text-muted-foreground">PNG/JPG, 2 Mo max</span>
-                </div>
-              </label>
-              <input
-                id="ad-image"
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
-              />
-            </div>
-
-            <div className="flex flex-col gap-2 rounded-[14px] border border-[oklch(94%_0.005_100)] bg-[oklch(98%_0.003_100)] p-[14px_16px]">
-              <Label>Période de diffusion</Label>
-              <div className="flex items-center gap-2.5">
-                <span className="text-[13px] font-semibold text-muted-foreground">Du</span>
-                <DateInput value={startDate} onChange={setStartDate} />
-                <span className="text-[13px] font-semibold text-muted-foreground">au</span>
-                <DateInput value={endDate} onChange={setEndDate} />
+                <p className="text-xs text-muted-foreground">
+                  Activation et désactivation automatiques selon ces dates et le nombre de campagnes
+                  déjà actives sur les mêmes départements (max 3).
+                </p>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Activation et désactivation automatiques selon ces dates et le nombre de campagnes
-                déjà actives sur les mêmes départements (max 3).
-              </p>
             </div>
 
-            <div className="overflow-hidden rounded-2xl border border-[oklch(93%_0.005_100)]">
+            <div className="flex shrink-0 flex-col overflow-hidden rounded-2xl border border-[oklch(93%_0.005_100)] md:min-h-0 md:shrink">
               <div className="flex items-center justify-between gap-2 border-b border-[oklch(94%_0.005_100)] bg-[oklch(98%_0.003_100)] p-[14px_18px]">
                 <span className="text-[12.5px] font-bold text-[oklch(30%_0.01_150)]">
                   Résidences ciblées{" "}
@@ -225,7 +233,7 @@ export function AdCampaignFormDialog({
                   France entière
                 </label>
               </div>
-              <div className="flex max-h-72 flex-col gap-1 overflow-y-auto p-1.5">
+              <div className="flex max-h-72 flex-col gap-1 overflow-y-auto p-1.5 md:max-h-none md:min-h-0 md:flex-1">
                 {residences.length === 0 && (
                   <p className="px-1 py-1 text-sm text-muted-foreground">Aucune résidence.</p>
                 )}
