@@ -52,6 +52,11 @@ function cardKey(sinistre: Pick<SinistreWithResidence, "residenceId" | "id">) {
   return `${sinistre.residenceId}:${sinistre.id}`
 }
 
+// Options du glisser-déposer, créées une fois : un objet écrit dans le rendu
+// recréait le capteur, donc le contexte de dnd-kit, et redessinait toutes
+// les cartes à chaque rendu de la page.
+const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 4 } }
+
 export default function SinistresKanbanPage() {
   const { sinistres, loading, filters } = useOutletContext<SinistresOutletContext>()
   const { search, residenceFilter, dateFrom, dateTo, showNonDeclares, showArchived } = filters
@@ -79,7 +84,7 @@ export default function SinistresKanbanPage() {
   // s'affichent alors empilées (cf. plus bas), ouvrir un ticket (tap) reste
   // le seul moyen d'en changer le statut.
   const isMobile = useIsMobile()
-  const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 4 } })
+  const pointerSensor = useSensor(PointerSensor, POINTER_SENSOR_OPTIONS)
   const sensors = useSensors(...(isMobile ? [] : [pointerSensor]))
 
   useEffect(() => {

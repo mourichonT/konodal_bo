@@ -13,6 +13,7 @@ import {
   where,
   type DocumentData,
   type DocumentSnapshot,
+  type Query,
   type Unsubscribe,
 } from "firebase/firestore"
 import type { User as FirebaseUser } from "firebase/auth"
@@ -147,12 +148,26 @@ export function subscribeToUsersInScope(
     onData([])
     return () => {}
   }
-  const chunks: string[][] = []
-  for (let i = 0; i < residenceIds.length; i += 30) chunks.push(residenceIds.slice(i, i + 30))
-  const queries = chunks.flatMap((chunk) => [
+  const queries = chunksOf30(residenceIds).flatMap((chunk) => [
     query(usersCollection, where("memberResidencesIds", "array-contains-any", chunk)),
     query(usersCollection, where("pendingLotResidenceIds", "array-contains-any", chunk)),
   ])
+  return subscribeToMergedUsers(queries, onData, onError)
+}
+
+function chunksOf30(ids: string[]): string[][] {
+  const chunks: string[][] = []
+  for (let i = 0; i < ids.length; i += 30) chunks.push(ids.slice(i, i + 30))
+  return chunks
+}
+
+// Comptes renvoyés par plusieurs requêtes, sans doublon, une fois que toutes
+// ont répondu.
+function subscribeToMergedUsers(
+  queries: Query<DocumentData>[],
+  onData: (users: KonodalUser[]) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
   const resultsByQuery: Map<string, KonodalUser>[] = queries.map(() => new Map())
   const received = queries.map(() => false)
   const emit = () => {
@@ -173,6 +188,28 @@ export function subscribeToUsersInScope(
     )
   )
   return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
+}
+
+// Pastilles "Utilisateurs" du superAdmin (usePendingUsersCount) : seuls les
+// comptes qui attendent quelque chose sont lus, plus toute la collection.
+// - un lot en attente dans une des résidences : pendingLotResidenceIds,
+//   par array-contains-any (index automatique des tableaux ; une égalité
+//   sur le tableau entier demanderait un index à créer) ;
+// - une certification en attente ;
+// - une réponse à un mail Konodal pas encore lue (unreadEmailReplies).
+export function subscribeToUsersAwaitingAction(
+  residenceIds: string[],
+  onData: (users: KonodalUser[]) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
+  const queries = [
+    ...chunksOf30(residenceIds).map((chunk) =>
+      query(usersCollection, where("pendingLotResidenceIds", "array-contains-any", chunk))
+    ),
+    query(usersCollection, where("certificationStatus", "==", "pending")),
+    query(usersCollection, where("unreadEmailReplies", ">", 0)),
+  ]
+  return subscribeToMergedUsers(queries, onData, onError)
 }
 
 // Identité (audit sécurité point 9, étape 3) : date/lieu de naissance,
@@ -227,6 +264,21 @@ export function subscribeToUser(
       if (!snapshot.exists()) return onData(null)
       void withIdentity(toKonodalUser(snapshot)).then(onData)
     },
+    onError
+  )
+}
+
+// Fiche users/{uid} seule, sans la sous-fiche d'identité : rôle, périmètre,
+// photo du compte connecté. subscribeToUser relit private/identity (une
+// lecture de plus) à chaque instantané.
+export function subscribeToUserDoc(
+  uid: string,
+  onData: (user: KonodalUser | null) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(usersCollection, uid),
+    (snapshot) => onData(snapshot.exists() ? toKonodalUser(snapshot) : null),
     onError
   )
 }
@@ -447,7 +499,33 @@ export type UserLot = {
   // Analyse du justificatif (functions_python/lot_proof_analysis.py) : écarts
   // avec la demande et le BO, proposition de correction, brouillon de mail.
   proofAnalysis: ProofAnalysis | null
+  // Justificatif refusé depuis le BO (functions_python/lot_proof_refusal.py) :
+  // motif envoyé au résident, documents refusés, nouveau document transmis
+  // depuis l'app (resubmittedAt).
+  proofRefusal: ProofRefusal | null
 }
+
+export type ProofRefusal = {
+  reason: string
+  reasonLabel: string
+  comment: string
+  docIds: string[]
+  at: Date | null
+  resubmittedAt: Date | null
+}
+
+// Motifs du refus d'un justificatif : codes de REASONS dans
+// functions_python/lot_proof_refusal.py (le mail au résident reprend le
+// libellé serveur, adressé au résident ; ceux-ci sont ceux du BO).
+export const PROOF_REFUSAL_REASONS: { code: string; label: string }[] = [
+  { code: "illisible", label: "Document illisible ou incomplet" },
+  { code: "nom", label: "Pas au nom du demandeur" },
+  { code: "adresse", label: "Adresse différente de celle du logement" },
+  { code: "date", label: "Document de plus de 3 mois" },
+  { code: "type", label: "Type de document non accepté" },
+  { code: "exemple", label: "Document d'exemple ou fictif" },
+  { code: "autre", label: "Autre motif (à préciser)" },
+]
 
 export type MailDraft = { subject: string; body: string }
 
@@ -535,6 +613,7 @@ export function subscribeToUserLots(
                 }
               : null,
             proofAnalysis: (data.proofAnalysis as ProofAnalysis | undefined) ?? null,
+            proofRefusal: toProofRefusal(data.proofRefusal),
           }
         })
       )
@@ -680,6 +759,31 @@ export async function findUserByEmail(email: string): Promise<KonodalUser | null
 // vraiment (garde-fou de la fiche : celles qui contredisent le BO sont
 // décochées) ; pendingChildLotIds est réduit dans la même écriture, avant le
 // traitement de sync_lot_approval. Absent : toutes, comme avant.
+function toProofRefusal(value: unknown): ProofRefusal | null {
+  if (!value || typeof value !== "object") return null
+  const data = value as Record<string, unknown>
+  return {
+    reason: (data.reason as string) ?? "",
+    reasonLabel: (data.reasonLabel as string) ?? "",
+    comment: (data.comment as string) ?? "",
+    docIds: (data.docIds as string[] | undefined) ?? [],
+    at: toDateOrNull(data.at),
+    resubmittedAt: toDateOrNull(data.resubmittedAt),
+  }
+}
+
+/**
+ * « Refuser le justificatif » (superAdmin) : mail au résident avec le motif et
+ * un bouton vers l'app pour transmettre un nouveau justificatif ; la demande
+ * reste en attente (lot_proof_refusal.py).
+ */
+export async function refuseLotProof(uid: string, lotId: string, reason: string, comment: string): Promise<void> {
+  await httpsCallable<{ uid: string; lotId: string; reason: string; comment: string }, unknown>(
+    functions,
+    "refuse_lot_proof"
+  )({ uid, lotId, reason, comment })
+}
+
 /** « Relancer l'analyse » du justificatif d'une demande (superAdmin). */
 export async function analyzeLotRequest(uid: string, lotId: string): Promise<void> {
   await httpsCallable<{ uid: string; lotId: string }, unknown>(functions, "analyze_lot_request")({ uid, lotId })

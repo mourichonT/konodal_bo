@@ -35,7 +35,7 @@ import { usePendingContactsCount } from "@/hooks/usePendingContactsCount"
 import { usePendingResidenceRequestsCount } from "@/hooks/usePendingResidenceRequestsCount"
 import { useScrollWithPage } from "@/hooks/useScrollWithPage"
 import { usePendingKnowledgeProposalsCount } from "@/hooks/usePendingKnowledgeProposalsCount"
-import { subscribeToUser } from "@/lib/users"
+import { subscribeToUserDoc } from "@/lib/users"
 import { cn } from "@/lib/utils"
 import { EnvBadge } from "./EnvBadge"
 import logoKWhite from "@/assets/logo-k-white.png"
@@ -182,13 +182,26 @@ function useOpenSections(navItems: { to: string; children?: unknown }[]) {
     )
   )
 
+  // Entrer dans le chemin d'une section l'ouvre, en sortir la referme ; entre
+  // deux pages de la même section, le choix de l'utilisateur (chevron) est
+  // gardé. Avant le rôle partagé (AccountScopeProvider), les sections
+  // superAdmin s'ouvraient seulement parce qu'elles n'existaient pas encore
+  // au premier rendu du menu (rôle en chargement).
+  const previousPath = useRef(location.pathname)
   useEffect(() => {
+    const previous = previousPath.current
+    previousPath.current = location.pathname
     setOpenSections((prev) => {
       const next = { ...prev }
       let changed = false
       for (const item of navItems) {
         if (!item.children) continue
-        if (!location.pathname.startsWith(item.to) && next[item.to]) {
+        const active = location.pathname.startsWith(item.to)
+        if (active && !previous.startsWith(item.to) && next[item.to] === false) {
+          next[item.to] = true
+          changed = true
+        }
+        if (!active && next[item.to]) {
           next[item.to] = false
           changed = true
         }
@@ -259,7 +272,7 @@ export function Sidebar({ pageRef }: { pageRef?: RefObject<HTMLElement | null> }
       setProfilePic(undefined)
       return
     }
-    return subscribeToUser(
+    return subscribeToUserDoc(
       user.uid,
       (data) => setProfilePic(data?.profilePic),
       () => setProfilePic(undefined)

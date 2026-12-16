@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase/app";
-import { connectAuthEmulator, getAuth } from "firebase/auth";
-import { connectFirestoreEmulator, getFirestore } from "firebase/firestore";
+import { browserLocalPersistence, browserSessionPersistence, connectAuthEmulator, indexedDBLocalPersistence, initializeAuth } from "firebase/auth";
+import { connectFirestoreEmulator, initializeFirestore, memoryLocalCache, memoryLruGarbageCollector } from "firebase/firestore";
 import { connectStorageEmulator, getStorage } from "firebase/storage";
 import { connectFunctionsEmulator, getFunctions } from "firebase/functions";
 
@@ -21,7 +21,7 @@ const firebaseConfig = {
   measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
 };
 
-// getAuth() lève sur une config incomplète (auth/invalid-api-key) dès
+// initializeAuth() lève sur une config incomplète (auth/invalid-api-key) dès
 // l'import de ce module, donc avant que React ne monte quoi que ce soit : sans
 // ce garde-fou, un .env incomplet se manifeste par une page blanche muette,
 // l'erreur n'étant visible que dans la console. On échoue ici avec le nom des
@@ -39,12 +39,26 @@ if (missingKeys.length > 0) {
 }
 
 export const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+// Comme getAuth(), mais sans le module de popup : sur mobile, getAuth()
+// chargeait d'office l'iframe de connexion Google (~135 Ko) dès la page de
+// connexion (audit du 15/12/2026). La connexion Google le passe elle-même au
+// moment du clic (auth-context, signInWithPopup).
+export const auth = initializeAuth(app, {
+  persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
+});
 // KONODAL est un produit exclusivement francophone : sans ça, les emails
 // d'action Firebase (reset de mot de passe...) et le lang= du lien généré
 // suivent la langue du navigateur de l'utilisateur (souvent "en").
 auth.languageCode = "fr";
-export const db = getFirestore(app);
+// Cache mémoire LRU (40 Mo par défaut) au lieu du ramasse-miettes immédiat :
+// un document lu reste en mémoire après la fermeture de son écoute, et la
+// rouvrir (retour sur une page, changement d'onglet de la fiche résidence)
+// l'affiche sans attendre le réseau ; le serveur ne renvoie alors que ce
+// qui a changé depuis (reprise de la cible, audit du 15/12/2026). Rien
+// n'est écrit sur le disque.
+export const db = initializeFirestore(app, {
+  localCache: memoryLocalCache({ garbageCollector: memoryLruGarbageCollector() }),
+});
 export const storage = getStorage(app);
 // Région "europe-west9" : région globale du codebase functions_python
 // (options.set_global_options(region="europe-west9") dans konodal_app/functions_python/main.py)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { ArrowLeft, ChevronDown, Eye, GripVertical, Home, Info, LayoutDashboard, MapPin, MoreVertical, Plus, Receipt, Search, Settings2, ShieldOff, Trash2, Upload, UserPlus, Vote as VoteIcon, X } from "lucide-react"
@@ -26,7 +26,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { AddressAutocompleteInput } from "@/components/AddressAutocompleteInput"
 import { ZipCodeCityInput } from "@/components/ZipCodeCityInput"
-import { SearchableSelect } from "@/components/SearchableSelect"
+import { SearchableSelect, type SearchableSelectGroup } from "@/components/SearchableSelect"
 import {
   Card,
   CardAction,
@@ -53,6 +53,7 @@ import {
   isValidSiren,
   type ResidenceInput,
 } from "@/lib/residences"
+import { keepUnchangedRows, mergeEditedRows } from "@/lib/mergeEditedRows"
 import {
   createStructure,
   deleteStructure,
@@ -837,7 +838,7 @@ function StructuresSection({
   const [drafts, setDrafts] = useState<string[]>([])
   // distance: 5 - sans ça, le moindre clic (ex: ouvrir/fermer une carte)
   // déclenche un drag d'un pixel et bloque le onClick normal.
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  const sensors = useSensors(useSensor(PointerSensor, POINTER_SENSOR_OPTIONS))
 
   async function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event
@@ -1339,6 +1340,32 @@ type LotRow = {
   isHidden: boolean
 }
 
+// Champs du tableau enregistrés par persistRow (saisie différée ou
+// immédiate) : gardés tels que saisis tant que la ligne n'est pas partie en
+// base (mergeEditedRows). parentLotId et isHidden ont leur propre écriture
+// immédiate.
+// Options du glisser-déposer, créées une fois : un objet écrit dans le rendu
+// recréait à chaque rendu le capteur, donc le contexte de dnd-kit, et
+// redessinait toutes les lignes déplaçables (432 lots par frappe à Bois
+// Volant, malgré les lignes mémoïsées).
+const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 5 } }
+
+const EDITED_LOT_FIELDS = ["refLot", "batiment", "lot", "typeLot", "isLinkable", "tantiemes"] as const
+
+// Listes fixes des lignes du tableau des lots, créées une fois.
+const TYPE_LOT_GROUPS: SearchableSelectGroup[] = [{ options: typeLotOptions.map((opt) => ({ value: opt, label: opt })) }]
+const NO_PARENT_OPTION = { value: "", label: "— Aucun —" }
+// Lignes non rattachables : pas de liste de parents (même objet, la ligne
+// mémoïsée ne se redessine pas quand cette liste change).
+const NO_GROUPS: SearchableSelectGroup[] = []
+
+type LotRowActions = {
+  updateRow: (key: string, patch: Partial<LotRow>, options?: { immediate?: boolean }) => void
+  removeRow: (row: LotRow) => void
+  setParent: (row: LotRow, parentLotId: string | null) => void
+  toggleHidden: (row: LotRow, isHidden: boolean) => void
+}
+
 function matchesLotSearch(row: LotRow, search: string): boolean {
   const trimmed = search.trim().toLowerCase()
   if (!trimmed) return true
@@ -1357,13 +1384,19 @@ function LotsSection({
   const [loading, setLoading] = useState(true)
   const [importing, setImporting] = useState(false)
   const [search, setSearch] = useState("")
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  // Le champ suit la frappe ; le filtrage des lignes passe juste après.
+  const deferredSearch = useDeferredValue(search)
+  const sensors = useSensors(useSensor(PointerSensor, POINTER_SENSOR_OPTIONS))
   // Miroir synchrone de `rows`, lu depuis les callbacks différés
   // (setTimeout de schedulePersist) ou depuis handleDragEnd juste après un
   // setRows - un `rows` capturé dans une closure au moment du rendu y serait
   // périmé au moment où le timer se déclenche.
   const rowsRef = useRef<LotRow[]>([])
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  // Lignes modifiées dont la saisie n'est pas encore partie en base (en
+  // attente de la pause de 600 ms, incomplète ou en conflit) : un instantané
+  // Firestore ne les écrase pas (mergeEditedRows).
+  const dirtyKeys = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     rowsRef.current = rows
@@ -1376,47 +1409,223 @@ function LotsSection({
     }
   }, [])
 
-  function handleDragEnd(event: DragEndEvent) {
-    const { active, over } = event
-    if (!over || active.id === over.id) return
-    setRows((prev) => {
-      const oldIndex = prev.findIndex((r) => r.key === active.id)
-      const newIndex = prev.findIndex((r) => r.key === over.id)
-      if (oldIndex === -1 || newIndex === -1) return prev
-      const next = arrayMove(prev, oldIndex, newIndex)
-      // Enregistré immédiatement (pas de bouton "Enregistrer" séparé) - tous
-      // les lots affichés sont déjà persistés à ce stade (addRow crée en
-      // base tout de suite), donc chaque row.id est fiable ici.
-      const orderedIds = next.map((r) => r.id).filter((id): id is string => !!id)
-      reorderLots(residenceId, orderedIds).catch((err) => {
-        toast.error("Échec de la réorganisation : " + (err as Error).message)
+  // Actions du tableau, créées une fois par résidence : elles ne lisent que
+  // des refs (rowsRef, saveTimers, dirtyKeys) et setRows, et restent donc
+  // les mêmes d'un rendu à l'autre, ce qui laisse les lignes mémoïsées
+  // (SortableLotRow) ne pas se redessiner à chaque frappe.
+  const actions = useMemo(() => {
+    // setRows avec rowsRef synchronisé tout de suite : pour une sauvegarde
+    // immédiate (typeLot/batiment/isLinkable), persistRow tourne sur le même
+    // tick que ce setRows, avant que l'effect [rows] n'ait pu se déclencher -
+    // sans ça, rowsRef.current restait sur la valeur PRÉCÉDENTE et persistRow
+    // réécrivait l'ancienne valeur.
+    const commitRows = (update: (prev: LotRow[]) => LotRow[]) =>
+      setRows((prev) => {
+        const next = update(prev)
+        rowsRef.current = next
+        return next
       })
-      return next
-    })
-  }
+
+    // Un lot qui reprendrait la référence ou le bâtiment+numéro d'un autre lot
+    // déjà affiché n'est jamais persisté - revérifié à chaque tentative
+    // d'enregistrement de cette ligne (donc dès que l'utilisateur corrige).
+    function findConflict(row: LotRow): string | null {
+      const refLot = row.refLot.trim()
+      const batiment = row.batiment.trim()
+      const lot = row.lot.trim()
+      const others = rowsRef.current.filter((r) => r.key !== row.key)
+      if (refLot && others.some((r) => r.refLot.trim() === refLot)) {
+        return `Référence en double : ${refLot}`
+      }
+      if (batiment && lot && others.some((r) => r.batiment.trim() === batiment && r.lot.trim() === lot)) {
+        return `Doublon : bâtiment "${batiment}", lot "${lot}"`
+      }
+      return null
+    }
+
+    async function persistRow(key: string) {
+      const row = rowsRef.current.find((r) => r.key === key)
+      if (!row?.id) return
+      const refLot = row.refLot.trim()
+      const batiment = row.batiment.trim()
+      const lot = row.lot.trim()
+      // Ligne encore incomplète (saisie en cours) : on attend simplement,
+      // aucune erreur tant que l'utilisateur n'a pas fini de la remplir.
+      if (!refLot || !batiment || !lot) return
+      const conflict = findConflict(row)
+      if (conflict) {
+        toast.error(conflict)
+        return
+      }
+      const input: LotInput = {
+        refLot,
+        batiment,
+        lot,
+        typeLot: row.typeLot,
+        isLinkable: row.isLinkable,
+        order: rowsRef.current.findIndex((r) => r.key === key),
+        tantiemes: row.tantiemes,
+      }
+      // La saisie part en base : l'instantané de cette écriture porte ces
+      // valeurs. Une frappe pendant l'écriture remarque la ligne (updateRow).
+      dirtyKeys.current.delete(key)
+      try {
+        await updateLot(residenceId, row.id, input)
+      } catch (err) {
+        // Écriture refusée : la saisie reste affichée, pas remplacée par la base.
+        dirtyKeys.current.add(key)
+        toast.error("Échec de l'enregistrement : " + (err as Error).message)
+      }
+    }
+
+    // Champs texte (refLot/lot) : attend une pause dans la saisie avant
+    // d'écrire, pour ne pas envoyer une requête à chaque frappe. Select/case à
+    // cocher (batiment/typeLot/isLinkable) : écriture immédiate, ce sont des
+    // choix discrets, pas une saisie continue.
+    function schedulePersist(key: string, immediate: boolean) {
+      clearTimeout(saveTimers.current[key])
+      if (immediate) {
+        void persistRow(key)
+        return
+      }
+      saveTimers.current[key] = setTimeout(() => {
+        void persistRow(key)
+      }, 600)
+    }
+
+    return {
+      dragEnd(event: DragEndEvent) {
+        const { active, over } = event
+        if (!over || active.id === over.id) return
+        setRows((prev) => {
+          const oldIndex = prev.findIndex((r) => r.key === active.id)
+          const newIndex = prev.findIndex((r) => r.key === over.id)
+          if (oldIndex === -1 || newIndex === -1) return prev
+          const next = arrayMove(prev, oldIndex, newIndex)
+          // Enregistré immédiatement (pas de bouton "Enregistrer" séparé) - tous
+          // les lots affichés sont déjà persistés à ce stade (addRow crée en
+          // base tout de suite), donc chaque row.id est fiable ici.
+          const orderedIds = next.map((r) => r.id).filter((id): id is string => !!id)
+          reorderLots(residenceId, orderedIds).catch((err) => {
+            toast.error("Échec de la réorganisation : " + (err as Error).message)
+          })
+          return next
+        })
+      },
+
+      async addRow() {
+        try {
+          const id = await createLot(residenceId, {
+            refLot: "",
+            batiment: "",
+            lot: "",
+            typeLot: "",
+            isLinkable: false,
+            order: rowsRef.current.length,
+            tantiemes: 0,
+          })
+          // Ajout optimiste, mais seulement si subscribeToLots n'a pas déjà
+          // ramené ce même lot entre-temps (sinon deux lignes partageraient la
+          // même key/id, faussant rows.length pour le prochain addRow).
+          setRows((prev) => (prev.some((r) => r.id === id) ? prev : [...prev, {
+            key: id,
+            id,
+            refLot: "",
+            batiment: "",
+            lot: "",
+            typeLot: "",
+            isLinkable: false,
+            idProprietaire: [],
+            parentLotId: null,
+            tantiemes: 0,
+            isHidden: false,
+          }]))
+        } catch (err) {
+          toast.error("Échec de la création : " + (err as Error).message)
+        }
+      },
+
+      updateRow(key: string, patch: Partial<LotRow>, options?: { immediate?: boolean }) {
+        commitRows((prev) => prev.map((row) => (row.key === key ? { ...row, ...patch } : row)))
+        dirtyKeys.current.add(key)
+        schedulePersist(key, options?.immediate ?? false)
+      },
+
+      async removeRow(row: LotRow) {
+        if (row.idProprietaire.length > 0) {
+          toast.error(
+            "Ce lot est déjà rattaché à un propriétaire, il n'est plus possible de le supprimer."
+          )
+          return
+        }
+        if (!row.id) return
+        clearTimeout(saveTimers.current[row.key])
+        dirtyKeys.current.delete(row.key)
+        try {
+          await deleteLot(residenceId, row.id)
+          toast.success("Lot supprimé")
+        } catch (err) {
+          toast.error("Échec de la suppression : " + (err as Error).message)
+          return
+        }
+        setRows((prev) => prev.filter((r) => r.key !== row.key))
+      },
+
+      async setParent(row: LotRow, parentLotId: string | null) {
+        if (!row.id) return
+        const previous = row.parentLotId
+        commitRows((prev) => prev.map((r) => (r.key === row.key ? { ...r, parentLotId } : r)))
+        try {
+          await linkLot(residenceId, row.id, parentLotId)
+        } catch (err) {
+          toast.error("Échec du rattachement : " + (err as Error).message)
+          commitRows((prev) => prev.map((r) => (r.key === row.key ? { ...r, parentLotId: previous } : r)))
+        }
+      },
+
+      async toggleHidden(row: LotRow, isHidden: boolean) {
+        if (!row.id) return
+        const applyHidden = (value: boolean) =>
+          commitRows((prev) => prev.map((r) => (r.key === row.key ? { ...r, isHidden: value } : r)))
+        applyHidden(isHidden)
+        try {
+          await setLotHidden(residenceId, row.id, isHidden)
+        } catch (err) {
+          toast.error("Échec de l'enregistrement : " + (err as Error).message)
+          applyHidden(!isHidden)
+        }
+      },
+    }
+  }, [residenceId])
 
   useEffect(() => {
     return subscribeToLots(
       residenceId,
       (lots) => {
-        // Remplacement complet : chaque lot affiché est désormais toujours
-        // persisté dès sa création (addRow), plus de brouillon local sans id
-        // à préserver entre deux synchronisations Firestore.
-        setRows(
-          lots.map((lot) => ({
-            key: lot.id,
-            id: lot.id,
-            refLot: lot.refLot,
-            batiment: lot.batiment,
-            lot: lot.lot,
-            typeLot: lot.typeLot,
-            isLinkable: lot.isLinkable,
-            idProprietaire: lot.idProprietaire,
-            parentLotId: lot.parentLotId ?? null,
-            tantiemes: lot.tantiemes,
-            isHidden: lot.isHidden === true,
-          }))
-        )
+        // Chaque lot affiché est persisté dès sa création (addRow) : la base
+        // fait foi, sauf pour les lignes en cours de saisie. L'enregistrement
+        // d'une ligne renvoie toute la liste (compensation de latence) : sans
+        // la fusion, la saisie en cours sur une autre ligne était écrasée.
+        const serverRows: LotRow[] = lots.map((lot) => ({
+          key: lot.id,
+          id: lot.id,
+          refLot: lot.refLot,
+          batiment: lot.batiment,
+          lot: lot.lot,
+          typeLot: lot.typeLot,
+          isLinkable: lot.isLinkable,
+          idProprietaire: lot.idProprietaire,
+          parentLotId: lot.parentLotId ?? null,
+          tantiemes: lot.tantiemes,
+          isHidden: lot.isHidden === true,
+        }))
+        // Une ligne inchangée garde son objet (keepUnchangedRows) : chaque
+        // instantané ne redessine que les lignes qui ont bougé.
+        setRows((prev) => {
+          const next = keepUnchangedRows(prev, mergeEditedRows(prev, serverRows, dirtyKeys.current, EDITED_LOT_FIELDS))
+          rowsRef.current = next
+          return next
+        })
         setLoading(false)
       },
       (error) => {
@@ -1426,177 +1635,45 @@ function LotsSection({
     )
   }, [residenceId])
 
-  const buildingOptions = structures.map((s) => `${s.type} ${s.name}`.trim())
-  const filteredRows = useMemo(() => rows.filter((row) => matchesLotSearch(row, search)), [rows, search])
+  // Options partagées par toutes les lignes, recréées seulement quand leur
+  // contenu change (clé texte), pas à chaque frappe.
+  const buildingKey = JSON.stringify(structures.map((s) => `${s.type} ${s.name}`.trim()))
+  const buildingGroups = useMemo<SearchableSelectGroup[]>(
+    () => [{ options: (JSON.parse(buildingKey) as string[]).map((opt) => ({ value: opt, label: opt })) }],
+    [buildingKey]
+  )
+  // Lots "principaux" (Rattachable non coché) proposés comme parent : la même
+  // liste pour toutes les lignes, puisqu'une ligne qui l'affiche est
+  // rattachable et n'y figure donc jamais. Avant, chaque ligne refiltrait
+  // tous les lots à chaque rendu (O(n²) par frappe). Mise à jour différée :
+  // une frappe dans un lot principal reste immédiate, les listes des lots
+  // rattachables suivent juste après.
+  const parentKey = JSON.stringify(
+    rows.filter((r) => r.id && !r.isLinkable).map((r) => [r.id, `${r.batiment} - Lot ${r.lot} (${r.refLot})`])
+  )
+  const parentGroups = useMemo<SearchableSelectGroup[]>(
+    () => [
+      {
+        options: [
+          NO_PARENT_OPTION,
+          ...(JSON.parse(parentKey) as [string, string][]).map(([value, label]) => ({ value, label })),
+        ],
+      },
+    ],
+    [parentKey]
+  )
+  const deferredParentGroups = useDeferredValue(parentGroups)
+  const filteredRows = useMemo(() => rows.filter((row) => matchesLotSearch(row, deferredSearch)), [rows, deferredSearch])
+  // Même tableau d'ids tant que les lignes affichées et leur ordre ne
+  // changent pas : un nouveau tableau ferait redessiner toutes les lignes
+  // (contexte de SortableContext).
+  const itemsKey = filteredRows.map((r) => r.key).join("\n")
+  const sortableItems = useMemo(() => (itemsKey ? itemsKey.split("\n") : []), [itemsKey])
   // Total des tantièmes de la résidence (tous les lots, masqués compris,
   // comme le décompte des votes - cf. totalTantiemesResidence), recalculé à
   // chaque saisie dans la colonne Tantièmes. Number() : une valeur écrite en
   // texte par une ancienne version ne doit pas être concaténée.
   const totalTantiemes = useMemo(() => rows.reduce((total, row) => total + (Number(row.tantiemes) || 0), 0), [rows])
-
-  // Un lot qui reprendrait la référence ou le bâtiment+numéro d'un autre lot
-  // déjà affiché n'est jamais persisté - revérifié à chaque tentative
-  // d'enregistrement de cette ligne (donc dès que l'utilisateur corrige).
-  function findConflict(row: LotRow): string | null {
-    const refLot = row.refLot.trim()
-    const batiment = row.batiment.trim()
-    const lot = row.lot.trim()
-    const others = rowsRef.current.filter((r) => r.key !== row.key)
-    if (refLot && others.some((r) => r.refLot.trim() === refLot)) {
-      return `Référence en double : ${refLot}`
-    }
-    if (batiment && lot && others.some((r) => r.batiment.trim() === batiment && r.lot.trim() === lot)) {
-      return `Doublon : bâtiment "${batiment}", lot "${lot}"`
-    }
-    return null
-  }
-
-  async function persistRow(key: string) {
-    const row = rowsRef.current.find((r) => r.key === key)
-    if (!row?.id) return
-    const refLot = row.refLot.trim()
-    const batiment = row.batiment.trim()
-    const lot = row.lot.trim()
-    // Ligne encore incomplète (saisie en cours) : on attend simplement,
-    // aucune erreur tant que l'utilisateur n'a pas fini de la remplir.
-    if (!refLot || !batiment || !lot) return
-    const conflict = findConflict(row)
-    if (conflict) {
-      toast.error(conflict)
-      return
-    }
-    const input: LotInput = {
-      refLot,
-      batiment,
-      lot,
-      typeLot: row.typeLot,
-      isLinkable: row.isLinkable,
-      order: rowsRef.current.findIndex((r) => r.key === key),
-      tantiemes: row.tantiemes,
-    }
-    try {
-      await updateLot(residenceId, row.id, input)
-    } catch (err) {
-      toast.error("Échec de l'enregistrement : " + (err as Error).message)
-    }
-  }
-
-  // Champs texte (refLot/lot) : attend une pause dans la saisie avant
-  // d'écrire, pour ne pas envoyer une requête à chaque frappe. Select/case à
-  // cocher (batiment/typeLot/isLinkable) : écriture immédiate, ce sont des
-  // choix discrets, pas une saisie continue.
-  function schedulePersist(key: string, immediate: boolean) {
-    clearTimeout(saveTimers.current[key])
-    if (immediate) {
-      void persistRow(key)
-      return
-    }
-    saveTimers.current[key] = setTimeout(() => {
-      void persistRow(key)
-    }, 600)
-  }
-
-  async function addRow() {
-    try {
-      const id = await createLot(residenceId, {
-        refLot: "",
-        batiment: "",
-        lot: "",
-        typeLot: "",
-        isLinkable: false,
-        order: rowsRef.current.length,
-        tantiemes: 0,
-      })
-      // Ajout optimiste, mais seulement si subscribeToLots n'a pas déjà
-      // ramené ce même lot entre-temps (sinon deux lignes partageraient la
-      // même key/id, faussant rows.length pour le prochain addRow).
-      setRows((prev) => (prev.some((r) => r.id === id) ? prev : [...prev, {
-        key: id,
-        id,
-        refLot: "",
-        batiment: "",
-        lot: "",
-        typeLot: "",
-        isLinkable: false,
-        idProprietaire: [],
-        parentLotId: null,
-        tantiemes: 0,
-        isHidden: false,
-      }]))
-    } catch (err) {
-      toast.error("Échec de la création : " + (err as Error).message)
-    }
-  }
-
-  function updateRow(key: string, patch: Partial<LotRow>, options?: { immediate?: boolean }) {
-    setRows((prev) => {
-      const next = prev.map((row) => (row.key === key ? { ...row, ...patch } : row))
-      // Synchronisé ICI, pas seulement via l'effect [rows] : pour une
-      // sauvegarde immédiate (typeLot/batiment/isLinkable), persistRow tourne
-      // sur le même tick que ce setRows, avant que l'effect n'ait eu la
-      // chance de se déclencher - sans cette ligne, rowsRef.current restait
-      // sur la valeur PRÉCÉDENTE et persistRow réécrivait l'ancienne valeur.
-      rowsRef.current = next
-      return next
-    })
-    schedulePersist(key, options?.immediate ?? false)
-  }
-
-  async function removeRow(row: LotRow) {
-    if (row.idProprietaire.length > 0) {
-      toast.error(
-        "Ce lot est déjà rattaché à un propriétaire, il n'est plus possible de le supprimer."
-      )
-      return
-    }
-    if (!row.id) return
-    clearTimeout(saveTimers.current[row.key])
-    try {
-      await deleteLot(residenceId, row.id)
-      toast.success("Lot supprimé")
-    } catch (err) {
-      toast.error("Échec de la suppression : " + (err as Error).message)
-      return
-    }
-    setRows((prev) => prev.filter((r) => r.key !== row.key))
-  }
-
-  async function handleLinkLot(row: LotRow, parentLotId: string | null) {
-    if (!row.id) return
-    const previous = row.parentLotId
-    setRows((prev) => {
-      const next = prev.map((r) => (r.key === row.key ? { ...r, parentLotId } : r))
-      rowsRef.current = next
-      return next
-    })
-    try {
-      await linkLot(residenceId, row.id, parentLotId)
-    } catch (err) {
-      toast.error("Échec du rattachement : " + (err as Error).message)
-      setRows((prev) => {
-        const next = prev.map((r) => (r.key === row.key ? { ...r, parentLotId: previous } : r))
-        rowsRef.current = next
-        return next
-      })
-    }
-  }
-
-  async function handleToggleHidden(row: LotRow, isHidden: boolean) {
-    if (!row.id) return
-    const applyHidden = (value: boolean) =>
-      setRows((prev) => {
-        const next = prev.map((r) => (r.key === row.key ? { ...r, isHidden: value } : r))
-        rowsRef.current = next
-        return next
-      })
-    applyHidden(isHidden)
-    try {
-      await setLotHidden(residenceId, row.id, isHidden)
-    } catch (err) {
-      toast.error("Échec de l'enregistrement : " + (err as Error).message)
-      applyHidden(!isHidden)
-    }
-  }
 
   return (
     <Card>
@@ -1650,19 +1727,16 @@ function LotsSection({
               </TableRow>
             </TableHeader>
             <TableBody>
-              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-                <SortableContext items={filteredRows.map((r) => r.key)} strategy={verticalListSortingStrategy}>
+              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={actions.dragEnd}>
+                <SortableContext items={sortableItems} strategy={verticalListSortingStrategy}>
                   {filteredRows.map((row) => (
                     <SortableLotRow
                       key={row.key}
                       residenceId={residenceId}
                       row={row}
-                      allRows={rows}
-                      buildingOptions={buildingOptions}
-                      updateRow={updateRow}
-                      removeRow={removeRow}
-                      onLink={handleLinkLot}
-                      onToggleHidden={handleToggleHidden}
+                      buildingGroups={buildingGroups}
+                      parentGroups={row.isLinkable ? deferredParentGroups : NO_GROUPS}
+                      actions={actions}
                     />
                   ))}
                 </SortableContext>
@@ -1699,7 +1773,7 @@ function LotsSection({
         </div>
 
         <div className="flex justify-end">
-          <Button type="button" variant="outline" onClick={addRow}>
+          <Button type="button" variant="outline" onClick={actions.addRow}>
             <Plus />
             Ajouter une ligne
           </Button>
@@ -1719,30 +1793,23 @@ function LotsSection({
   )
 }
 
-function SortableLotRow({
+// Ligne mémoïsée : une frappe ne redessine que la ligne saisie (actions
+// stables, ligne inchangée = même objet, options partagées), plus les 432
+// lignes de Bois Volant à chaque caractère.
+const SortableLotRow = memo(function SortableLotRow({
   residenceId,
   row,
-  allRows,
-  buildingOptions,
-  updateRow,
-  removeRow,
-  onLink,
-  onToggleHidden,
+  buildingGroups,
+  parentGroups,
+  actions,
 }: {
   residenceId: string
   row: LotRow
-  allRows: LotRow[]
-  buildingOptions: string[]
-  updateRow: (key: string, patch: Partial<LotRow>, options?: { immediate?: boolean }) => void
-  removeRow: (row: LotRow) => void
-  onLink: (row: LotRow, parentLotId: string | null) => void
-  onToggleHidden: (row: LotRow, isHidden: boolean) => void
+  buildingGroups: SearchableSelectGroup[]
+  parentGroups: SearchableSelectGroup[]
+  actions: LotRowActions
 }) {
-  // Lots "principaux" (isLinkable non coché) pouvant servir de parent -
-  // jamais la ligne elle-même.
-  const parentOptions = allRows.filter(
-    (r): r is LotRow & { id: string } => !!r.id && r.id !== row.id && !r.isLinkable
-  )
+  const { updateRow, removeRow, setParent, toggleHidden } = actions
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: row.key,
   })
@@ -1769,7 +1836,7 @@ function SortableLotRow({
           value={row.batiment}
           onChange={(v) => updateRow(row.key, { batiment: v }, { immediate: true })}
           emptyLabel="—"
-          groups={[{ options: buildingOptions.map((opt) => ({ value: opt, label: opt })) }]}
+          groups={buildingGroups}
         />
       </TableCell>
       <TableCell>
@@ -1794,7 +1861,7 @@ function SortableLotRow({
             )
           }
           emptyLabel="—"
-          groups={[{ options: typeLotOptions.map((opt) => ({ value: opt, label: opt })) }]}
+          groups={TYPE_LOT_GROUPS}
         />
       </TableCell>
       <TableCell>
@@ -1819,19 +1886,9 @@ function SortableLotRow({
           <SearchableSelect
             className="min-w-40"
             value={row.parentLotId ?? ""}
-            onChange={(v) => onLink(row, v || null)}
+            onChange={(v) => setParent(row, v || null)}
             emptyLabel="— Aucun —"
-            groups={[
-              {
-                options: [
-                  { value: "", label: "— Aucun —" },
-                  ...parentOptions.map((r) => ({
-                    value: r.id,
-                    label: `${r.batiment} - Lot ${r.lot} (${r.refLot})`,
-                  })),
-                ],
-              },
-            ]}
+            groups={parentGroups}
           />
         )}
       </TableCell>
@@ -1841,7 +1898,7 @@ function SortableLotRow({
           className="size-4 rounded border-input"
           aria-label="Masquer ce lot dans l'app"
           checked={row.isHidden}
-          onChange={(e) => onToggleHidden(row, e.target.checked)}
+          onChange={(e) => toggleHidden(row, e.target.checked)}
         />
       </TableCell>
       <TableCell className="text-right">
@@ -1867,7 +1924,7 @@ function SortableLotRow({
       </TableCell>
     </TableRow>
   )
-}
+})
 
 function voteStatusLabel(vote: Vote): string {
   const isAG = vote.type === VoteType.assembleeGenerale

@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
-import { loadStripe, type Stripe } from "@stripe/stripe-js"
+// Entrée « pure » : le script de Stripe n'est chargé qu'au premier appel de
+// loadStripe (getStripe), pas dès l'import du module (audit du 15/12/2026, C2).
+import { loadStripe } from "@stripe/stripe-js/pure"
+import type { Stripe } from "@stripe/stripe-js"
 import {
   CardCvcElement,
   CardExpiryElement,

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 import { Outlet, useLocation } from "react-router-dom"
 import { Menu } from "lucide-react"
 import logoGreen from "@/assets/logo_transparent-green.png"
 import { NodoLauncher } from "@/components/nodo/NodoLauncher"
+import { AppErrorBoundary } from "@/components/AppErrorBoundary"
 import { Sidebar } from "./Sidebar"
 
 export function AppLayout() {
@@ -56,7 +57,13 @@ export function AppLayout() {
           <img src={logoGreen} alt="Konodal" className="h-5 w-auto" />
         </header>
         <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-8">
-          <Outlet />
+          {/* Erreur d'une page : le menu reste là, changer de page l'efface. */}
+          <AppErrorBoundary resetKey={location.pathname}>
+            {/* Page chargée à la demande (App.tsx) : le menu reste affiché. */}
+            <Suspense fallback={<p className="text-sm text-muted-foreground">Chargement…</p>}>
+              <Outlet />
+            </Suspense>
+          </AppErrorBoundary>
         </main>
       </div>
 

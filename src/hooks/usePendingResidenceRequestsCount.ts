@@ -1,20 +1,10 @@
-import { useEffect, useState } from "react"
-import { subscribeToResidenceRequests } from "@/lib/residenceRequests"
+import { useLiveQueryCount } from "@/hooks/useLiveQueryCount"
+import { pendingResidenceRequestsQuery } from "@/lib/pendingQueries"
 
 // Pastille sidebar "Demandes de résidence" - superAdmin uniquement :
 // residenceRequests n'est lisible que par lui (firestore.rules), la
-// souscription n'est donc pas ouverte pour les autres comptes.
+// souscription n'est donc pas ouverte pour les autres comptes. Seules les
+// demandes en attente sont lues.
 export function usePendingResidenceRequestsCount(enabled: boolean): number {
-  const [count, setCount] = useState(0)
-  useEffect(() => {
-    if (!enabled) {
-      setCount(0)
-      return
-    }
-    return subscribeToResidenceRequests(
-      (requests) => setCount(requests.filter((r) => r.status === "pending").length),
-      () => setCount(0)
-    )
-  }, [enabled])
-  return count
+  return useLiveQueryCount(enabled, pendingResidenceRequestsQuery)
 }

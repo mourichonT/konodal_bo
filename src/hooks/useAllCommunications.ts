@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { useScopedResidences } from "@/hooks/useScopedResidenceIds"
+import { usePerResidence } from "@/hooks/usePerResidence"
 import { subscribeToResidenceCommunications } from "@/lib/communications"
 import { resolveUsersByUids } from "@/lib/users"
 import type { Communication } from "@/types/communication"
@@ -11,22 +12,13 @@ export type CommunicationWithResidence = Communication & { residenceName: string
 // périmètre RBAC (useScopedResidences).
 export function useAllCommunications(
   onError: (message: string) => void) {
-  const [byResidence, setByResidence] = useState<Record<string, Communication[]>>({})
   const { residences, loading } = useScopedResidences()
   const scopedResidences = residences
-
-  useEffect(() => {
-    const unsubscribes = scopedResidences.map((residence) =>
-      subscribeToResidenceCommunications(
-        residence.id,
-        (data) => setByResidence((prev) => ({ ...prev, [residence.id]: data })),
-        (error) =>
-          onError(`Impossible de charger les communications de ${residence.name} : ${error.message}`)
-      )
-    )
-    return () => unsubscribes.forEach((unsub) => unsub())
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopedResidences])
+  // Une écoute par résidence, stable tant que la liste des ids ne change pas
+  // (usePerResidence).
+  const byResidence = usePerResidence(scopedResidences, subscribeToResidenceCommunications, (name, error) =>
+    onError(`Impossible de charger les communications de ${name} : ${error.message}`)
+  )
 
   const residenceNameById = useMemo(
     () => new Map(residences.map((r) => [r.id, r.name])),

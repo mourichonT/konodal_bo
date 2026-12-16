@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react"
+import { useMemo } from "react"
 import { useScopedResidences } from "@/hooks/useScopedResidenceIds"
+import { usePerResidence } from "@/hooks/usePerResidence"
 import { subscribeToResidenceScheduledCommunications, type ScheduledCommunication } from "@/lib/communications"
 
 export type ScheduledCommunicationWithResidence = ScheduledCommunication & { residenceName: string }
@@ -8,19 +9,14 @@ export type ScheduledCommunicationWithResidence = ScheduledCommunication & { res
 // useAllCommunications. Une résidence refusée par les règles (compte qui
 // n'est pas son syndic) est ignorée sans message : la liste est secondaire.
 export function useScheduledCommunications() {
-  const [byResidence, setByResidence] = useState<Record<string, ScheduledCommunication[]>>({})
   const { residences } = useScopedResidences()
-
-  useEffect(() => {
-    const unsubscribes = residences.map((residence) =>
-      subscribeToResidenceScheduledCommunications(
-        residence.id,
-        (data) => setByResidence((prev) => ({ ...prev, [residence.id]: data })),
-        (error) => console.warn(`Communications programmées de ${residence.name} ignorées`, error)
-      )
-    )
-    return () => unsubscribes.forEach((unsub) => unsub())
-  }, [residences])
+  // Une écoute par résidence, stable tant que la liste des ids ne change pas
+  // (usePerResidence).
+  const byResidence = usePerResidence<ScheduledCommunication[]>(
+    residences,
+    subscribeToResidenceScheduledCommunications,
+    (name, error) => console.warn(`Communications programmées de ${name} ignorées`, error)
+  )
 
   return useMemo(() => {
     const names = new Map(residences.map((r) => [r.id, r.name]))

@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Check,
   ChevronRight,
+  FileX,
   Home,
   Info,
   Mail,
@@ -45,6 +46,7 @@ import { NodoUserCreditsCard } from "@/components/nodo/NodoCreditsCard"
 import { DocumentThumbnail } from "@/components/DocumentThumbnail"
 import { UserEmailsCard } from "@/components/UserEmailsCard"
 import { DetachLotDialog } from "@/components/DetachLotDialog"
+import { RefuseProofDialog } from "@/components/RefuseProofDialog"
 import { AccountUnifierCard } from "@/components/AccountUnifierCard"
 import { RestrictedAccessBadge } from "@/components/RestrictedAccessBadge"
 import { ConfirmActionDialog } from "@/components/residence-billing/ConfirmActionDialog"
@@ -67,6 +69,7 @@ import {
   subscribeToUserLots,
   updateUserIdentity,
   updateUserPhone,
+  PROOF_REFUSAL_REASONS,
   type UserDocument,
   type MailDraft,
   type UserLot,
@@ -1004,6 +1007,16 @@ function ProfileField({ id, label, children }: { id: string; label: string; chil
   )
 }
 
+// Libellé BO du motif de refus d'un justificatif (le libellé enregistré
+// est celui adressé au résident).
+function refusalReasonLabel(refusal: { reason: string; reasonLabel: string }): string {
+  return PROOF_REFUSAL_REASONS.find((r) => r.code === refusal.reason)?.label ?? refusal.reasonLabel
+}
+
+function formatDateTime(date: Date | null): string {
+  return date ? date.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "—"
+}
+
 function LotRow({
   uid,
   lot,
@@ -1079,6 +1092,8 @@ function LotRow({
   const [childrenReload, setChildrenReload] = useState(0)
   const [documents, setDocuments] = useState<UserDocument[]>([])
   const [ownerLabel, setOwnerLabel] = useState<string | null>(null)
+  // « Refuser le justificatif » (RefuseProofDialog).
+  const [refusingProof, setRefusingProof] = useState(false)
 
   useEffect(() => {
     setOwnerLabel(null)
@@ -1374,6 +1389,20 @@ function LotRow({
               Approuver
             </Button>
           )}
+          {/* Justificatif refusé avec un motif : mail au résident, qui en
+              transmet un nouveau depuis l'app (lot_proof_refusal.py). Pas
+              dans le parcours de l'occupant en place, sans justificatif. */}
+          {showDocuments && !lot.isApprovedLot && !lot.pendingPeerApproval && documents.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setRefusingProof(true)}
+              className="rounded-[10px] border-red-200 font-bold text-red-700 hover:bg-red-50 hover:text-red-700"
+            >
+              <FileX />
+              Refuser le justificatif
+            </Button>
+          )}
           {canRevoke && (role === "Propriétaire" || role === "Locataire") && (
             <Button
               size="sm"
@@ -1608,14 +1637,42 @@ function LotRow({
                     </span>
                   </div>
                 )}
+                {!lot.isApprovedLot && lot.proofRefusal && (
+                  <div
+                    className={cn(
+                      "flex items-start gap-2 rounded-[12px] p-[10px_12px] text-sm",
+                      lot.proofRefusal.resubmittedAt ? "bg-sky-50 text-sky-900" : "bg-red-50 text-red-900"
+                    )}
+                  >
+                    <FileX className="mt-0.5 size-4 shrink-0" />
+                    <span>
+                      <span className="font-semibold">
+                        {lot.proofRefusal.resubmittedAt
+                          ? `Nouveau justificatif reçu le ${formatDateTime(lot.proofRefusal.resubmittedAt)}`
+                          : "Justificatif refusé"}
+                      </span>
+                      {lot.proofRefusal.resubmittedAt ? " après le refus du " : " le "}
+                      {formatDateTime(lot.proofRefusal.at)} : {refusalReasonLabel(lot.proofRefusal)}
+                      {lot.proofRefusal.comment ? ` (« ${lot.proofRefusal.comment} »)` : ""}.{" "}
+                      {lot.proofRefusal.resubmittedAt
+                        ? "À vérifier avant d'approuver."
+                        : "Mail envoyé au résident, en attente d'un nouveau document depuis l'application."}
+                    </span>
+                  </div>
+                )}
                 {documents.length === 0
                   ? !lot.approvedByOwner && (
                       <p className="text-sm text-[oklch(52%_0.01_150)]">Aucun document déposé pour ce lot.</p>
                     )
                   : documents.map((document) => (
                       <div key={document.id} className="flex flex-col gap-1.5">
-                        <span className="text-[13px] font-semibold text-[oklch(30%_0.01_150)]">
+                        <span className="flex items-center gap-2 text-[13px] font-semibold text-[oklch(30%_0.01_150)]">
                           {document.type || document.name || "Document"}
+                          {lot.proofRefusal?.docIds.includes(document.id) && (
+                            <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">
+                              Refusé
+                            </span>
+                          )}
                         </span>
                         <div className="flex flex-wrap items-start gap-3">
                           <DocumentThumbnail
@@ -1632,6 +1689,16 @@ function LotRow({
             </div>
           )}
         </div>
+      )}
+
+      {showDocuments && (
+        <RefuseProofDialog
+          open={refusingProof}
+          onOpenChange={setRefusingProof}
+          uid={uid}
+          lotId={lot.id}
+          lotLabel={[residenceName, lotInfo?.batiment, lotInfo?.lot].filter(Boolean).join(" — ")}
+        />
       )}
 
       {suspect && (

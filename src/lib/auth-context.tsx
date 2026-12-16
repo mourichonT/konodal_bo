@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   GoogleAuthProvider,
+  browserPopupRedirectResolver,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -97,7 +98,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     signInWithGoogle: async () => {
       freshLoginRef.current = true
-      await signInWithPopup(auth, new GoogleAuthProvider())
+      // Module de popup passé ici : auth est créé sans lui (firebase.ts).
+      await signInWithPopup(auth, new GoogleAuthProvider(), browserPopupRedirectResolver)
     },
     logout: () => signOut(auth),
   }

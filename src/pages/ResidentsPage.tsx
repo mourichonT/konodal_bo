@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useDeferredValue, useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
 import { BadgeCheck, Ban, Building2, CheckCircle2, Clock, Eye, Home, Mail, Search, ShieldQuestion, User as UserIcon, Users } from "lucide-react"
@@ -80,10 +80,17 @@ function matchesSearch(user: KonodalUser, search: string): boolean {
   return haystack.includes(search.toLowerCase())
 }
 
+// Lignes affichées d'un coup (bouton « Afficher … de plus » ensuite), comme
+// les posts (ContentPostsPage) : tout l'annuaire était dessiné à chaque
+// frappe dans la recherche.
+const PAGE_SIZE = 100
+
 export default function ResidentsPage() {
   const [users, setUsers] = useState<KonodalUser[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState("")
+  // Le champ suit la frappe ; la liste et les compteurs suivent juste après.
+  const deferredSearch = useDeferredValue(search)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   const [certificationFilter, setCertificationFilter] = useState(false)
   const [residenceFilter, setResidenceFilter] = useState("all")
@@ -91,6 +98,11 @@ export default function ResidentsPage() {
   // même format que DateInput/DashboardPage.
   const [dateFrom, setDateFrom] = useState("")
   const [dateTo, setDateTo] = useState("")
+  // Nombre de lignes affichées, remis à PAGE_SIZE à chaque changement de
+  // recherche ou de filtre.
+  const filtersKey = [deferredSearch, statusFilter, certificationFilter, residenceFilter, dateFrom, dateTo].join("|")
+  const [paging, setPaging] = useState({ filtersKey, limit: PAGE_SIZE })
+  const limit = paging.filtersKey === filtersKey ? paging.limit : PAGE_SIZE
   const { isSuperAdmin } = useAccountRole()
   const { scopedResidenceIds, loading: scopeLoading } = useScopedResidenceIds()
   // Les utilisateurs ne portent pas de residenceId direct - le périmètre
@@ -207,9 +219,9 @@ export default function ResidentsPage() {
       if (residenceFilter !== "all" && !residenceIdsOf(user).includes(residenceFilter)) return false
       if (fromDate && (!user.createdDate || user.createdDate < fromDate)) return false
       if (toDate && (!user.createdDate || user.createdDate > toDate)) return false
-      return matchesSearch(user, search)
+      return matchesSearch(user, deferredSearch)
     })
-  }, [residents, search, residenceFilter, dateFrom, dateTo, residenceIdsByUid, scopedResidenceIds])
+  }, [residents, deferredSearch, residenceFilter, dateFrom, dateTo, residenceIdsByUid, scopedResidenceIds])
 
   const lotValidatedCount = kpiResidents.filter((u) => statusOf(u) === "validated").length
   const pendingLotCount = kpiResidents.filter(isPendingLot).length
@@ -242,6 +254,117 @@ export default function ResidentsPage() {
       first: "asc",
     },
   })
+
+  // Lignes du tableau, redessinées seulement quand la liste affichée ou ce
+  // qu'elle montre change : sinon une frappe dans la recherche redessinait
+  // toutes les lignes avant même le résultat (useDeferredValue).
+  const residentRows = useMemo(
+    () =>
+      sortedResidents.slice(0, limit).map((user) => (
+        <ClickableTableRow key={user.uid} to={`/residents/${user.uid}`}>
+          <TableCell className="font-bold">
+            <div className="flex items-center gap-3">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[oklch(94%_0.05_155)] text-[oklch(38%_0.08_155)]">
+                <UserIcon className="size-[18px]" />
+              </div>
+              <span className="flex items-center gap-1.5">
+                {user.name || user.surname ? `${user.name} ${user.surname}`.trim() : "—"}
+                {user.isCertified && (
+                  <span title="Identité certifiée">
+                    <BadgeCheck className="size-4 shrink-0 fill-blue-500 text-white" />
+                  </span>
+                )}
+                {restrictedResidenceIdsOf(user).length > 0 && (
+                  <RestrictedAccessBadge
+                    title={`Accès restreint à : ${restrictedResidenceIdsOf(user)
+                      .map((id) => residenceNameById.get(id) ?? id)
+                      .join(", ")}`}
+                  />
+                )}
+                {isPendingCertification(user) && (
+                  <Badge className="border-transparent bg-blue-100 text-blue-800">
+                    Certification à vérifier
+                  </Badge>
+                )}
+                {hasNewReply(user) && (
+                  <Link to={`/residents/${user.uid}?onglet=mails`} title="Ouvrir ses échanges">
+                    <Badge className="border-transparent bg-[oklch(62%_0.15_240)] text-white">
+                      <Mail className="size-3" />
+                      {user.unreadEmailReplies > 1
+                        ? `${user.unreadEmailReplies} réponses à lire`
+                        : "Réponse à lire"}
+                    </Badge>
+                  </Link>
+                )}
+              </span>
+            </div>
+          </TableCell>
+          <TableCell>{user.email || "—"}</TableCell>
+          <TableCell>
+            {residenceIdsOf(user).length === 0 ? (
+              <span className="text-muted-foreground">—</span>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {residenceIdsOf(user).map((id) => {
+                  // Couleur propre à la résidence ; une demande encore
+                  // en attente se distingue par un contour pointillé et
+                  // une horloge.
+                  const pending = !residenceIdsByUid.get(user.uid)?.has(id)
+                  const restricted = user.blockedResidencesIds.includes(id)
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      title={
+                        pending
+                          ? "Demande en cours - filtrer sur cette résidence"
+                          : restricted
+                            ? "Accès restreint - filtrer sur cette résidence"
+                            : "Filtrer sur cette résidence"
+                      }
+                      onClick={() => setResidenceFilter(id)}
+                      style={{
+                        backgroundColor: residenceBadgeColors(id).background,
+                        color: residenceBadgeColors(id).color,
+                      }}
+                      className={cn(
+                        "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-[filter] hover:brightness-95",
+                        pending ? "border-dashed border-current/50" : "border-transparent"
+                      )}
+                    >
+                      {pending ? (
+                        <Clock className="size-3" />
+                      ) : restricted ? (
+                        <Ban className="size-3" />
+                      ) : (
+                        <Building2 className="size-3" />
+                      )}
+                      {residenceNameById.get(id) ?? id}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </TableCell>
+          <TableCell>{user.createdDate ? user.createdDate.toLocaleDateString("fr-FR") : "—"}</TableCell>
+          <TableCell>
+            <Badge className={STATUS_BADGE_CLASS[statusOf(user)]}>
+              {statusOf(user) === "pending" && <span className="size-[6px] rounded-full bg-current" />}
+              {statusLabel(statusOf(user), isSuperAdmin)}
+            </Badge>
+          </TableCell>
+          <TableCell className="text-right">
+            <Button variant="outline" size="sm" render={<Link to={`/residents/${user.uid}`} />}>
+              <Eye />
+              Voir la fiche
+            </Button>
+          </TableCell>
+        </ClickableTableRow>
+      )),
+    // statusOf, residenceIdsOf... ne dépendent que de ces valeurs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sortedResidents, limit, residenceIdsByUid, scopedResidenceIds, isSuperAdmin, residenceNameById]
+  )
 
   return (
     <div className="flex flex-col gap-6">
@@ -385,107 +508,7 @@ export default function ResidentsPage() {
               </TableRow>
             </TableHeader>
             <TableBody className="bg-white">
-              {sortedResidents.map((user) => (
-                <ClickableTableRow key={user.uid} to={`/residents/${user.uid}`}>
-                  <TableCell className="font-bold">
-                    <div className="flex items-center gap-3">
-                      <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[oklch(94%_0.05_155)] text-[oklch(38%_0.08_155)]">
-                        <UserIcon className="size-[18px]" />
-                      </div>
-                      <span className="flex items-center gap-1.5">
-                        {user.name || user.surname ? `${user.name} ${user.surname}`.trim() : "—"}
-                        {user.isCertified && (
-                          <span title="Identité certifiée">
-                            <BadgeCheck className="size-4 shrink-0 fill-blue-500 text-white" />
-                          </span>
-                        )}
-                        {restrictedResidenceIdsOf(user).length > 0 && (
-                          <RestrictedAccessBadge
-                            title={`Accès restreint à : ${restrictedResidenceIdsOf(user)
-                              .map((id) => residenceNameById.get(id) ?? id)
-                              .join(", ")}`}
-                          />
-                        )}
-                        {isPendingCertification(user) && (
-                          <Badge className="border-transparent bg-blue-100 text-blue-800">
-                            Certification à vérifier
-                          </Badge>
-                        )}
-                        {hasNewReply(user) && (
-                          <Link to={`/residents/${user.uid}?onglet=mails`} title="Ouvrir ses échanges">
-                            <Badge className="border-transparent bg-[oklch(62%_0.15_240)] text-white">
-                              <Mail className="size-3" />
-                              {user.unreadEmailReplies > 1
-                                ? `${user.unreadEmailReplies} réponses à lire`
-                                : "Réponse à lire"}
-                            </Badge>
-                          </Link>
-                        )}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell>{user.email || "—"}</TableCell>
-                  <TableCell>
-                    {residenceIdsOf(user).length === 0 ? (
-                      <span className="text-muted-foreground">—</span>
-                    ) : (
-                      <div className="flex flex-wrap gap-1.5">
-                        {residenceIdsOf(user).map((id) => {
-                          // Couleur propre à la résidence ; une demande encore
-                          // en attente se distingue par un contour pointillé et
-                          // une horloge.
-                          const pending = !residenceIdsByUid.get(user.uid)?.has(id)
-                          const restricted = user.blockedResidencesIds.includes(id)
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              title={
-                                pending
-                                  ? "Demande en cours - filtrer sur cette résidence"
-                                  : restricted
-                                    ? "Accès restreint - filtrer sur cette résidence"
-                                    : "Filtrer sur cette résidence"
-                              }
-                              onClick={() => setResidenceFilter(id)}
-                              style={{
-                                backgroundColor: residenceBadgeColors(id).background,
-                                color: residenceBadgeColors(id).color,
-                              }}
-                              className={cn(
-                                "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-[filter] hover:brightness-95",
-                                pending ? "border-dashed border-current/50" : "border-transparent"
-                              )}
-                            >
-                              {pending ? (
-                                <Clock className="size-3" />
-                              ) : restricted ? (
-                                <Ban className="size-3" />
-                              ) : (
-                                <Building2 className="size-3" />
-                              )}
-                              {residenceNameById.get(id) ?? id}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell>{user.createdDate ? user.createdDate.toLocaleDateString("fr-FR") : "—"}</TableCell>
-                  <TableCell>
-                    <Badge className={STATUS_BADGE_CLASS[statusOf(user)]}>
-                      {statusOf(user) === "pending" && <span className="size-[6px] rounded-full bg-current" />}
-                      {statusLabel(statusOf(user), isSuperAdmin)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="outline" size="sm" render={<Link to={`/residents/${user.uid}`} />}>
-                      <Eye />
-                      Voir la fiche
-                    </Button>
-                  </TableCell>
-                </ClickableTableRow>
-              ))}
+              {residentRows}
               {!loading && filteredResidents.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
@@ -497,6 +520,14 @@ export default function ResidentsPage() {
               )}
             </TableBody>
           </Table>
+          {sortedResidents.length > limit && (
+            <div className="flex justify-center border-t border-[oklch(95%_0.003_100)] px-7 py-4">
+              <Button variant="outline" onClick={() => setPaging({ filtersKey, limit: limit + PAGE_SIZE })}>
+                Afficher {Math.min(PAGE_SIZE, sortedResidents.length - limit)} de plus (
+                {sortedResidents.length - limit} restants)
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </div>
