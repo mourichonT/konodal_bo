@@ -1,3 +1,4 @@
+import type { Timestamp } from "firebase/firestore"
 import type { Address } from "@/types/residence"
 // ?url force une vraie URL même pour les fichiers < 4 Ko (que Vite
 // inlinerait sinon en base64) - CONTACT_SERVICE_ICONS est réutilisé tel
@@ -96,6 +97,9 @@ export type ContactPro = {
   entrepriseId: string
   ref: string
   conformite: ProConformite
+  // Pièce expirée (conformite « expire ») : fin du délai de 30 jours pendant
+  // lequel l'entreprise reçoit encore les missions ; null sinon.
+  blocageLe?: Timestamp | null
 }
 
 export const PRO_CONFORMITE_LABELS: Record<ProConformite, string> = {

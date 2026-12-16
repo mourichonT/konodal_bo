@@ -20,7 +20,7 @@ import { toast } from "sonner"
 import { db } from "@/firebase"
 import { GERANCE_PLACEHOLDER_LOGO_URL, type EventInput } from "@/lib/events"
 import { createContact, subscribeToContacts, type ContactInput } from "@/lib/contacts"
-import { createProMission } from "@/lib/proAccounts"
+import { createProMission, DEMAND_MAIL_FAILED_MESSAGE } from "@/lib/proAccounts"
 import { subscribeToStructures } from "@/lib/structures"
 import { resolveUsersByUids } from "@/lib/users"
 import { CONTACT_SERVICE_ICONS, type Contact } from "@/types/contact"
@@ -103,12 +103,29 @@ function structureLabel(s: StructureResidence): string {
 // ici, sans demande. Raison pour laquelle un contact ne peut pas recevoir
 // de demande, ou null.
 function demandUnavailableReason(contact: Contact, fromSinistre: boolean): string | null {
-  if (contact.pro?.entrepriseId) {
+  if (isProEntreprise(contact)) {
     if (!fromSinistre) return "Konodal Pro : à mandater depuis un sinistre"
-    if (contact.pro.conformite !== "conforme") return "Konodal Pro : pièces à mettre à jour"
+    if (contact.pro?.conformite !== "conforme" && !expiredGraceEnd(contact)) return "Konodal Pro : pièces à mettre à jour"
     return null
   }
   return contact.mail?.trim() ? null : "sans email"
+}
+
+// Entreprise inscrite sur Konodal Pro. Une entreprise invitée (compte
+// invité, id « invite_… ») est servie comme un contact sans compte : par
+// mail, avec un lien (pro_create_mission).
+function isProEntreprise(contact: Contact): boolean {
+  return !!contact.pro?.entrepriseId && !contact.pro.entrepriseId.startsWith("invite_")
+}
+
+// Pièce expirée : l'entreprise garde 30 jours de délai pendant lesquels elle
+// reçoit encore les missions (contacts.pro.blocageLe, règle du serveur).
+// Fin du délai s'il court encore, sinon null. Hors de ce délai, une
+// entreprise qui n'est pas à jour ne reçoit plus aucune demande.
+function expiredGraceEnd(contact: Contact): Date | null {
+  if (contact.pro?.conformite !== "expire") return null
+  const end = contact.pro.blocageLe?.toDate?.() ?? null
+  return end && end.getTime() > Date.now() ? end : null
 }
 
 // Délai proposé par défaut : le lendemain à 18 h (comme Konodal Pro).
@@ -332,6 +349,8 @@ function EventFormDialogContent({
   // d'intervention, comme avant.
   const selectedContact = residenceContacts.find((c) => c.name === prestaName)
   const demandMode = !initial && !!selectedContact
+  // Entreprise Konodal Pro dont une pièce a expiré, encore dans son délai.
+  const graceEnd = selectedContact && isProEntreprise(selectedContact) ? expiredGraceEnd(selectedContact) : null
   // Libellés du délai de réponse dès l'ouverture en création : un contact
   // reçoit une demande, seule la gérance garde une date d'intervention.
   const deadlineLabels = !initial && (!prestaName || !!selectedContact)
@@ -440,11 +459,15 @@ function EventFormDialogContent({
         urgence,
       })
       const when = deadline.toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" })
-      toast.success(
-        result.canal === "pro"
-          ? `Mission envoyée à ${contact.name} sur Konodal Pro : réponse attendue avant le ${when}`
-          : `Demande envoyée à ${contact.name} par mail : réponse attendue avant le ${when}`
-      )
+      // Demande par lien créée mais mail en échec : le prestataire ne l'a
+      // pas reçue (avertissement laissé le temps d'être lu).
+      if (result.mailEnvoye === false) toast.warning(DEMAND_MAIL_FAILED_MESSAGE, { duration: 15_000 })
+      else
+        toast.success(
+          result.canal === "pro"
+            ? `Mission envoyée à ${contact.name} sur Konodal Pro : réponse attendue avant le ${when}`
+            : `Demande envoyée à ${contact.name} par mail : réponse attendue avant le ${when}`
+        )
       onClose()
     } catch (err) {
       toast.error("Demande non envoyée : " + (err as Error).message)
@@ -547,18 +570,27 @@ function EventFormDialogContent({
                 )}
                 {residenceContacts.map((c) => {
                   // En création, un contact qui ne peut pas recevoir de
-                  // demande (sans mail, Konodal Pro hors sinistre ou non
-                  // conforme) reste visible mais grisé, avec la raison.
+                  // demande (sans mail, Konodal Pro hors sinistre ou pas à
+                  // jour) reste visible mais grisé, avec la raison.
                   const unavailable = initial ? null : demandUnavailableReason(c, !!linkedSinistreId)
                   return (
                     <option key={c.id} value={c.name} disabled={!!unavailable}>
                       {c.name}
-                      {unavailable ? ` (${unavailable})` : !initial && c.pro?.entrepriseId ? " · Konodal Pro" : ""}
+                      {unavailable ? ` (${unavailable})` : !initial && isProEntreprise(c) ? " · Konodal Pro" : ""}
                     </option>
                   )
                 })}
               </optgroup>
             </select>
+            {demandMode &&
+              selectedContact &&
+              graceEnd &&
+              !demandUnavailableReason(selectedContact, !!linkedSinistreId) && (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Pièce expirée : ce prestataire ne recevra plus de demande à partir du{" "}
+                  {graceEnd.toLocaleDateString("fr-FR", { dateStyle: "long" })} s'il ne la renouvelle pas.
+                </p>
+              )}
           </div>
           {demandMode && (
             <label className="flex items-center gap-2 text-sm">

@@ -7,6 +7,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { emailPreviewHtml } from "@/lib/emailTemplate"
 import { resolveUserLabels, type MailDraft } from "@/lib/users"
 import {
   emailKindLabel,
@@ -263,7 +264,7 @@ export function UserEmailsCard({
                 <iframe
                   title="Contenu du mail"
                   sandbox=""
-                  srcDoc={opened.html}
+                  srcDoc={emailPreviewHtml(opened.html)}
                   className="h-[60vh] w-full rounded-lg border border-input bg-white"
                 />
               ) : (

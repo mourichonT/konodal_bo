@@ -135,7 +135,8 @@ const superAdminNavGroup: NavGroup = {
     { to: "/acces", label: "Accès", icon: ShieldCheck },
     // Changements de syndic repérés dans le registre national (prospection).
     { to: "/veille-syndics", label: "Veille syndics", icon: Radar },
-    // Konodal Pro : relecture des pièces de conformité des entreprises.
+    // Konodal Pro : pièces de conformité refusées automatiquement, à
+    // corriger quand une pièce vraie a été mal lue.
     { to: "/konodal-pro/conformite", label: "Konodal Pro", icon: HardHat },
   ],
 }

@@ -78,9 +78,9 @@ function buildInterventionEmailHtml({
     title: "Intervention programmée",
     bodyHtml: `
             ${messageHtml ? `<div style="margin-bottom: 24px;">${messageHtml}</div>` : ""}
-            <div style="text-align: center;">
+            <div>
                 <p>Une intervention vous a été assignée dans la résidence :</p>
-                <h2>${escapeHtml(residenceName)}</h2>
+                <h2 style="margin:16px 0 4px; font-size:18px; color:#1e2620;">${escapeHtml(residenceName)}</h2>
                 <p>${escapeHtml(address.street ?? "")}<br>${escapeHtml(`${address.zipCode ?? ""} ${address.city ?? ""}`)}</p>
             </div>
 

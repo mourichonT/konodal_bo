@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input"
 import { useAuth } from "@/lib/auth-context"
 import { createCommunication } from "@/lib/communications"
 import { createEvent, GERANCE_PLACEHOLDER_LOGO_URL } from "@/lib/events"
-import { createProMission } from "@/lib/proAccounts"
+import { createProMission, DEMAND_MAIL_FAILED_MESSAGE } from "@/lib/proAccounts"
 import { reportNodoActionResult, type NodoAction, type NodoActionEdit, type NodoActionStatus } from "@/lib/nodo"
 import { sendUserEmail } from "@/lib/userEmails"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
@@ -37,6 +37,10 @@ function toLocalInput(iso?: string): string {
   const pad = (n: number) => String(n).padStart(2, "0")
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
+
+// Ce qui a été fait, pour le toast et le retour à Nodo ; warning : fait,
+// mais avec un point à reprendre (mail de la demande en échec).
+type ExecutionResult = { detail: string; warning?: boolean }
 
 // Action préparée par Nodo (propose_action) : rien n'est exécuté avant
 // "Confirmer", et l'exécution passe par les mêmes fonctions que les écrans
@@ -69,7 +73,7 @@ export function NodoActionCard({
   const pending = status === "pending"
   const disabled = !pending || busy
 
-  async function execute() {
+  async function execute(): Promise<ExecutionResult | undefined> {
     if (!user) return
     if (action.type === "communication") {
       await createCommunication(action.residenceId, user.uid, {
@@ -78,7 +82,7 @@ export function NodoActionCard({
         audience: payload.audience === "proprietaires" ? "proprietaires" : "all",
         groupId: crypto.randomUUID(),
       })
-      return `Communication « ${title} » publiée sur ${action.residenceName}.`
+      return { detail: `Communication « ${title} » publiée sur ${action.residenceName}.` }
     }
     if (action.type === "event") {
       const date = new Date(eventDate)
@@ -91,17 +95,19 @@ export function NodoActionCard({
         pathImage: prestaName ? "" : GERANCE_PLACEHOLDER_LOGO_URL,
         audience: payload.audience === "proprietaires" ? "proprietaires" : "all",
       })
-      return `Intervention « ${title} » programmée le ${date.toLocaleString("fr-FR")} sur ${action.residenceName}.`
+      return {
+        detail: `Intervention « ${title} » programmée le ${date.toLocaleString("fr-FR")} sur ${action.residenceName}.`,
+      }
     }
     if (action.type === "intervention") return executeIntervention()
     await sendUserEmail(payload.recipientUid ?? "", title, body)
-    return `Mail « ${title} » envoyé à ${payload.recipientName ?? "le résident"}.`
+    return { detail: `Mail « ${title} » envoyé à ${payload.recipientName ?? "le résident"}.` }
   }
 
   // Même demande que « Mandater un prestataire » (SinistreDetailPage) : le
   // prestataire accepte ou refuse avant la date choisie ici, puis fixe
   // lui-même son passage (pro_create_mission, 2026-11-21).
-  async function executeIntervention() {
+  async function executeIntervention(): Promise<ExecutionResult> {
     const deadline = new Date(eventDate)
     if (Number.isNaN(deadline.getTime())) throw new Error("Date limite de réponse invalide")
     if (!payload.sinistreId || !payload.contactId) throw new Error("Sinistre ou prestataire manquant")
@@ -119,8 +125,13 @@ export function NodoActionCard({
       locationFloor: payload.locationFloor || undefined,
       message,
     })
+    // Demande par lien créée, mais mail en échec : le prestataire ne l'a pas
+    // reçue.
+    if (result.mailEnvoye === false) return { detail: DEMAND_MAIL_FAILED_MESSAGE, warning: true }
     const how = result.canal === "pro" ? "sur Konodal Pro" : `par mail à ${payload.prestaMail}`
-    return `Demande envoyée à ${payload.prestaName} (${payload.ticket}) ${how} : réponse attendue avant le ${deadline.toLocaleString("fr-FR")}.`
+    return {
+      detail: `Demande envoyée à ${payload.prestaName} (${payload.ticket}) ${how} : réponse attendue avant le ${deadline.toLocaleString("fr-FR")}.`,
+    }
   }
 
   // Champs modifiés par l'utilisateur : Nodo en tire des préférences
@@ -145,9 +156,11 @@ export function NodoActionCard({
     }
     setBusy(true)
     try {
-      const detail = await execute()
+      const result = await execute()
+      const detail = result?.detail
       setLocalStatus("done")
-      toast.success(detail)
+      if (result?.warning) toast.warning(detail, { duration: 15_000 })
+      else toast.success(detail)
       await reportNodoActionResult(conversationId, messageId, action.id, "done", detail, collectEdits()).catch(
         () => undefined
       )

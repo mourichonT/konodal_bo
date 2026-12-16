@@ -138,17 +138,32 @@ export default function ContactDetailPage() {
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (!id) return
+    // Mail, téléphone et SIRET : seulement sur une fiche rattachée à une de
+    // ses résidences (firestore.rules) - l'annuaire est partagé entre agences.
+    const editionResidence = residences.find((residence) => residence.contactRefs?.[id])
+    const coordonneesChangees =
+      !!contact && (mail !== contact.mail || phone !== contact.phone || siret !== contact.siret)
+    if (coordonneesChangees && !isSuperAdmin && !editionResidence) {
+      toast.error(
+        "Cette fiche n'est rattachée à aucune de vos résidences : rattachez-la d'abord pour changer son mail, son téléphone ou son SIRET."
+      )
+      return
+    }
     setSubmitting(true)
     try {
-      await updateContact(id, {
-        name,
-        service,
-        siret,
-        phone,
-        mail,
-        address: { ...emptyAddress, street, zipCode, city },
-        web,
-      })
+      await updateContact(
+        id,
+        {
+          name,
+          service,
+          siret,
+          phone,
+          mail,
+          address: { ...emptyAddress, street, zipCode, city },
+          web,
+        },
+        editionResidence?.id
+      )
       toast.success("Contact mis à jour")
     } catch (err) {
       toast.error("Échec de l'enregistrement : " + (err as Error).message)
@@ -165,7 +180,15 @@ export default function ContactDetailPage() {
     setInvitingPro(true)
     try {
       const result = await inviteProContact(contact.id)
-      toast.success(result.alreadySent ? "Invitation déjà envoyée cette semaine" : `Invitation envoyée à ${contact.mail}`)
+      // sent : false quand l'invitation est créée mais que son mail n'est
+      // pas parti (absent : parti).
+      if (result.alreadySent) toast.success("Invitation déjà envoyée cette semaine")
+      else if (result.sent === false)
+        toast.warning(
+          `L'invitation est créée, mais le mail n'est pas parti à ${contact.mail}. Vérifiez l'adresse du contact, puis invitez-le de nouveau.`,
+          { duration: 15_000 }
+        )
+      else toast.success(`Invitation envoyée à ${contact.mail}`)
     } catch (err) {
       toast.error((err as Error).message)
     } finally {

@@ -16,8 +16,8 @@ import type { ProConformite } from "@/types/contact"
 
 // Konodal Pro (pro.konodal.com), webapp des artisans et prestataires
 // (functions_python/pro.py, 2026-11-20) : carnet du syndic (recherche,
-// rattachement, invitation), missions confiées depuis un sinistre, relecture
-// des pièces de conformité (superAdmin).
+// rattachement, invitation), missions confiées depuis un sinistre, pièces de
+// conformité refusées automatiquement (correction par le superAdmin).
 
 export type ProPublicCard = {
   entrepriseId: string
@@ -53,16 +53,19 @@ export function linkProContact(
 }
 
 // Invitation par mail à créer un compte Konodal Pro (lien valable 30 jours).
+// sent : false quand l'invitation est créée mais que le mail n'est pas
+// parti ; absent, il est parti (alreadySent : déjà envoyée cette semaine).
 export function inviteProContact(contactId: string, email?: string): Promise<{ ok: boolean; sent?: boolean; alreadySent?: boolean }> {
   return call("pro_invite_contact", { contactId, ...(email ? { email } : {}) })
 }
 
 // Demande d'intervention (formulaire d'intervention du BO, 2026-11-21) :
-// prestataire Konodal Pro (mission dans sa webapp, depuis un sinistre) ou
-// tout autre contact ayant un mail (demande par mail avec un lien de
-// partage, avec ou sans sinistre) - le serveur choisit le canal. Le
-// prestataire accepte ou refuse avant repondreAvant, puis fixe lui-même la
-// date et le créneau : l'intervention n'est publiée qu'à ce moment-là.
+// prestataire Konodal Pro à jour, ou dont une pièce a expiré il y a moins de
+// 30 jours (mission dans sa webapp, depuis un sinistre), ou tout autre
+// contact ayant un mail (demande par mail avec un lien de partage, avec ou
+// sans sinistre) - le serveur choisit le canal. Le prestataire accepte ou
+// refuse avant repondreAvant, puis fixe lui-même la date et le créneau :
+// l'intervention n'est publiée qu'à ce moment-là.
 export type InterventionDemandInput = {
   residenceId: string
   sinistreId?: string
@@ -79,9 +82,22 @@ export type InterventionDemandInput = {
   urgence?: boolean
 }
 
-export function createProMission(
-  input: InterventionDemandInput
-): Promise<{ missionId: string; canal: ProMissionCanal; numero: string; repondreAvant: string }> {
+// mailEnvoye : false quand la demande par lien est créée mais que son mail
+// n'est pas parti (pro_create_mission) ; absent, il est parti.
+export type ProMissionCreated = {
+  missionId: string
+  canal: ProMissionCanal
+  numero: string
+  repondreAvant: string
+  mailEnvoye?: boolean
+}
+
+// Avertissement affiché quand mailEnvoye vaut false : la demande existe,
+// le prestataire ne l'a pas reçue.
+export const DEMAND_MAIL_FAILED_MESSAGE =
+  "La demande est créée, mais le mail n'est pas parti. Vérifiez l'adresse du contact, puis annulez la demande et envoyez-la de nouveau."
+
+export function createProMission(input: InterventionDemandInput): Promise<ProMissionCreated> {
   // Adresse de ce BO, pour le lien envoyé au prestataire hors prod (le
   // serveur ne l'accepte que pour des adresses locales connues).
   const linkBase = `${window.location.origin}${import.meta.env.BASE_URL}`.replace(/\/$/, "")
@@ -410,9 +426,12 @@ export function subscribeToMissionJournal(missionId: string, onData: (entries: P
   )
 }
 
-// --- Relecture des pièces (superAdmin) ---
+// --- Pièces refusées automatiquement (superAdmin) ---
 
-export type ProDocumentToReview = {
+// Le serveur décide chaque pièce au dépôt (pro_submit_document) : valide, ou
+// refusée avec un motif. Pas de relecture humaine ; le superAdmin peut
+// corriger une pièce vraie mal lue (pro_review_document).
+export type ProRefusedDocument = {
   entrepriseId: string
   raisonSociale: string
   siren: string
@@ -420,6 +439,10 @@ export type ProDocumentToReview = {
   type: string
   label: string
   fileName: string
+  statut: string
+  // Motif du refus automatique.
+  motif: string | null
+  submittedAt: string | null
   uploadedAt: string | null
   validFrom: string | null
   validUntil: string | null
@@ -429,8 +452,9 @@ export type ProDocumentToReview = {
   extractionError: string | null
 }
 
-export async function listProDocumentsToReview(): Promise<ProDocumentToReview[]> {
-  const result = await call<Record<string, never>, { documents: ProDocumentToReview[] }>(
+// Pièces refusées des 30 derniers jours, toutes entreprises confondues.
+export async function listProRefusedDocuments(): Promise<ProRefusedDocument[]> {
+  const result = await call<Record<string, never>, { documents: ProRefusedDocument[] }>(
     "pro_list_documents_to_review",
     {}
   )

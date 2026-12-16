@@ -1,29 +1,30 @@
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
-import { CheckCircle2, ExternalLink, RefreshCw, XCircle } from "lucide-react"
+import { CheckCircle2, ExternalLink, RefreshCw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { PageHeader } from "@/components/PageHeader"
 import {
-  listProDocumentsToReview,
+  listProRefusedDocuments,
   openProDocument,
   reviewProDocument,
-  type ProDocumentToReview,
+  type ProRefusedDocument,
 } from "@/lib/proAccounts"
+import { PRO_CONFORMITE_LABELS } from "@/types/contact"
 
-// Konodal Pro : relecture par Konodal (superAdmin) des pièces de conformité
-// déposées par les entreprises (URSSAF, Kbis, assurances…). Rien n'est
-// valide sans cette relecture (pro_review_document) : la lecture
-// automatique propose une date de fin et signale les écarts (SIREN, type de
-// pièce, mention « SPÉCIMEN »…).
+// Konodal Pro : pièces de conformité (URSSAF, Kbis, assurances…) refusées
+// automatiquement ces 30 derniers jours. Le serveur décide chaque pièce au
+// dépôt (lecture automatique : dates, SIREN, type de pièce, mention
+// « SPÉCIMEN »…) ; le superAdmin valide ici une pièce vraie mal lue
+// (pro_review_document).
 export default function ProCompliancePage() {
-  const [documents, setDocuments] = useState<ProDocumentToReview[] | null>(null)
+  const [documents, setDocuments] = useState<ProRefusedDocument[] | null>(null)
 
   const load = useCallback(() => {
     setDocuments(null)
-    listProDocumentsToReview()
+    listProRefusedDocuments()
       .then(setDocuments)
       .catch((err) => {
         toast.error("Chargement impossible : " + (err as Error).message)
@@ -36,7 +37,8 @@ export default function ProCompliancePage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        title="Conformité Konodal Pro"
+        title="Pièces refusées automatiquement"
+        description="Le serveur décide chaque pièce au dépôt. Corrigez ici une pièce vraie mal lue."
         actions={
           <Button variant="outline" onClick={load}>
             <RefreshCw />
@@ -45,9 +47,11 @@ export default function ProCompliancePage() {
         }
       />
       {documents === null && <p className="text-muted-foreground">Chargement…</p>}
-      {documents?.length === 0 && <p className="text-muted-foreground">Aucune pièce à vérifier.</p>}
+      {documents?.length === 0 && (
+        <p className="text-muted-foreground">Aucune pièce refusée ces 30 derniers jours.</p>
+      )}
       {documents?.map((d) => (
-        <ReviewCard
+        <RefusedCard
           key={`${d.entrepriseId}/${d.documentId}`}
           document={d}
           onDone={() => setDocuments((list) => list?.filter((x) => x !== d) ?? null)}
@@ -57,28 +61,24 @@ export default function ProCompliancePage() {
   )
 }
 
-function ReviewCard({ document: d, onDone }: { document: ProDocumentToReview; onDone: () => void }) {
+function RefusedCard({ document: d, onDone }: { document: ProRefusedDocument; onDone: () => void }) {
   const [validUntil, setValidUntil] = useState(d.validUntil?.slice(0, 10) ?? "")
   const [busy, setBusy] = useState(false)
   const facts = (d.extraction ?? {}) as Record<string, unknown>
   const checks = d.checks
+  const submittedAt = d.submittedAt ?? d.uploadedAt
 
-  async function decide(decision: "valide" | "refuse") {
-    let reason: string | undefined
-    if (decision === "refuse") {
-      reason = window.prompt("Motif du refus (envoyé au gérant de l'entreprise) :") ?? undefined
-      if (!reason) return
-    }
+  async function validate() {
     setBusy(true)
     try {
       const result = await reviewProDocument({
         entrepriseId: d.entrepriseId,
         documentId: d.documentId,
-        decision,
-        reason,
-        validUntil: decision === "valide" && validUntil ? validUntil : undefined,
+        decision: "valide",
+        validUntil: validUntil || undefined,
       })
-      toast.success(`Pièce ${decision === "valide" ? "validée" : "refusée"} (entreprise : ${result.conformite})`)
+      const conformite = PRO_CONFORMITE_LABELS[result.conformite] ?? result.conformite
+      toast.success(`Pièce validée (entreprise : ${conformite.toLowerCase()})`)
       onDone()
     } catch (err) {
       toast.error((err as Error).message)
@@ -104,9 +104,14 @@ function ReviewCard({ document: d, onDone }: { document: ProDocumentToReview; on
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">
+        {d.motif && (
+          <p className="rounded-lg bg-red-50 px-3 py-2 text-red-800">
+            <span className="font-semibold">Motif du refus :</span> {d.motif}
+          </p>
+        )}
         <div className="grid gap-1 sm:grid-cols-2">
           <span>Fichier : {d.fileName}</span>
-          <span>Déposé le {d.uploadedAt ? new Date(d.uploadedAt).toLocaleDateString("fr-FR") : "?"}</span>
+          <span>Déposé le {submittedAt ? new Date(submittedAt).toLocaleDateString("fr-FR") : "?"}</span>
           {!!facts.documentType && <span>Lu : {String(facts.documentType)}</span>}
           {!!facts.holderName && <span>Titulaire : {String(facts.holderName)}</span>}
           {!!facts.insurer && <span>Assureur : {String(facts.insurer)}</span>}
@@ -136,13 +141,9 @@ function ReviewCard({ document: d, onDone }: { document: ProDocumentToReview; on
             <ExternalLink />
             Ouvrir la pièce
           </Button>
-          <Button disabled={busy || !validUntil} onClick={() => decide("valide")}>
+          <Button disabled={busy || !validUntil} onClick={validate}>
             <CheckCircle2 />
-            Valider
-          </Button>
-          <Button variant="outline" disabled={busy} onClick={() => decide("refuse")}>
-            <XCircle />
-            Refuser
+            Valider quand même
           </Button>
         </div>
       </CardContent>

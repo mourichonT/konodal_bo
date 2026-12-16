@@ -11,8 +11,8 @@ import { PRO_CONFORMITE_LABELS } from "@/types/contact"
 import type { Residence } from "@/types/residence"
 
 // Ajoute un prestataire inscrit sur Konodal Pro au carnet du syndic, à
-// partir de sa référence, de son SIRET ou du lien de sa fiche (QR code
-// scanné avec un téléphone, ou lien reçu par mail, qui ouvre
+// partir de sa référence, de son SIRET ou du lien de sa fiche publique
+// (pro.konodal.com/f/{ref}, dont le bouton « Vous êtes syndic ? » ouvre
 // /contacts/ajouter-pro?ref=...). Une fiche contact est créée à partir de
 // l'entreprise et rattachée aux résidences cochées.
 export function ProProviderAddDialog({
@@ -100,7 +100,8 @@ export function ProProviderAddDialog({
           </Button>
         </form>
         <p className="text-xs text-muted-foreground">
-          Le prestataire trouve sa référence et son QR code dans Konodal Pro (onglet Entreprise).
+          Sa référence (P…) s'affiche dans Konodal Pro à la fin de son inscription ; son SIRET, dans le menu Mon
+          entreprise.
         </p>
 
         {result && !result.found && (

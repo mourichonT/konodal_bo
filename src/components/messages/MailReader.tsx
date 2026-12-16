@@ -7,6 +7,7 @@ import { Avatar, Pill } from "@/components/agency/agencyUi"
 import { NodoIcon } from "@/components/nodo/NodoIcon"
 import { formatFullDate, formatListDate, MAIL_CATEGORY_LABELS, MAIL_STATUS } from "@/components/messages/mailStatus"
 import { emailInitials } from "@/lib/licences"
+import { emailPreviewHtml } from "@/lib/emailTemplate"
 import { mailPlainText, replyToResidentMail, type ResidenceMail } from "@/lib/messages"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
 
@@ -81,7 +82,7 @@ function MailBody({ mail }: { mail: ResidenceMail }) {
     <iframe
       title="Contenu du mail"
       sandbox=""
-      srcDoc={mail.html}
+      srcDoc={emailPreviewHtml(mail.html)}
       className="h-[45vh] w-full rounded-lg border border-input bg-white"
     />
   ) : (
