@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { CreditCard, SlidersHorizontal, Users, type LucideIcon } from "lucide-react"
 import { NodoMailFilterSection } from "@/components/NodoMailFilterSection"
 import { InAppRepliesSection } from "@/components/InAppRepliesSection"
+import { BoiteMailPanel } from "@/components/boiteMail/BoiteMailPanel"
 import { AgencyInfoCard } from "@/components/agency/AgencyInfoCard"
 import { Pill, type PillTone } from "@/components/agency/agencyUi"
 import {
@@ -212,6 +213,8 @@ export function OwnAgencyPage({
             {/* Options de l'agence, cachées aux agents. */}
             <NodoMailFilterSection geranceId={gerance.id} />
             <InAppRepliesSection gerance={gerance} />
+            {/* Boîte mail reliée au BO (relais Konodal sans boîte) : service Syndic. */}
+            {gerance.services.serviceSyndic && <BoiteMailPanel geranceId={gerance.id} isAgence={canEdit} />}
             <SubscriptionSummaryCard
               billing={billing}
               prices={prices}

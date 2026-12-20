@@ -12,6 +12,8 @@ export const MAIL_STATUS: Record<MailStatus, { label: string; tone: PillTone }> 
   error: { label: "Échec d'envoi", tone: "red" },
   reply: { label: "Réponse du syndic", tone: "green" },
   outgoing: { label: "Message du syndic", tone: "green" },
+  boite_recu: { label: "Mail reçu", tone: "grey" },
+  boite_envoye: { label: "Mail envoyé", tone: "green" },
 }
 
 export const MAIL_CATEGORY_LABELS: Record<MailCategory, string> = {
@@ -27,7 +29,16 @@ export const MAIL_CATEGORY_LABELS: Record<MailCategory, string> = {
 // Onglets et filtres de la liste.
 export type MailboxTab = "inbox" | "nodo"
 export type MailboxFilter =
-  "all" | "urgent" | "residents" | "syndic" | "errors" | "answered" | "forwarded" | "retransmitted" | "pending"
+  | "all"
+  | "urgent"
+  | "residents"
+  | "syndic"
+  | "boite"
+  | "errors"
+  | "answered"
+  | "forwarded"
+  | "retransmitted"
+  | "pending"
 
 export const TAB_FILTERS: Record<MailboxTab, { key: MailboxFilter; label: string }[]> = {
   inbox: [
@@ -35,6 +46,7 @@ export const TAB_FILTERS: Record<MailboxTab, { key: MailboxFilter; label: string
     { key: "urgent", label: "Urgents" },
     { key: "residents", label: "Des résidents" },
     { key: "syndic", label: "Du syndic" },
+    { key: "boite", label: "Boîte mail" },
     { key: "errors", label: "Échecs" },
   ],
   nodo: [

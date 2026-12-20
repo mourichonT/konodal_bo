@@ -14,6 +14,7 @@ import {
 } from "firebase/firestore"
 import { httpsCallable } from "firebase/functions"
 import { db, functions } from "@/firebase"
+import { objetSimple, type MailBoite } from "@/lib/boiteMail"
 
 // Page Messages (boîte de réception à la Outlook) : les mails écrits par les
 // résidents à leur syndic depuis l'app et les réponses du syndic rapatriées
@@ -36,6 +37,9 @@ export type MailStatus =
   | "error"
   | "reply"
   | "outgoing"
+  // Mail de la boîte reliée du syndic (boites_syndic.py), reçu ou envoyé.
+  | "boite_recu"
+  | "boite_envoye"
 
 // Catégories du tri de Nodo (MAIL_CATEGORIES, functions_python/nodo_mail.py).
 export const MAIL_CATEGORY_KEYS = [
@@ -92,6 +96,11 @@ export type ResidenceMail = {
   // send_email_on_create, repassé à false à l'ouverture dans le BO).
   unreadByAgency: boolean
   agencyCopy: { to: string; success: boolean; error: string | null } | null
+  // Message de l'app (residences/{id}/mail), ou mail de la boîte reliée du
+  // syndic (boitesSyndic/{geranceId}/mails, boite renseigné ; residenceId
+  // vide : « Autres mails »).
+  source: "app" | "boite"
+  boite: MailBoite | null
 }
 
 function toDate(value: unknown): Date | null {
@@ -171,7 +180,47 @@ function toMail(residenceId: string, snap: QueryDocumentSnapshot<DocumentData>):
     repliedTo: (d.repliedTo as string | undefined) ?? null,
     unreadByAgency: d.unreadByAgency === true,
     agencyCopy: (d.agencyCopy as ResidenceMail["agencyCopy"] | undefined) ?? null,
+    source: "app",
+    boite: null,
   }
+}
+
+// Mail de la boîte reliée, présenté comme un message de la page Messages :
+// envoyé par le syndic (kind « syndic ») ou reçu ; l'objet tient lieu de
+// sujet de la conversation.
+export function fromMailBoite(m: MailBoite): ResidenceMail {
+  return {
+    key: `boite:${m.id}`,
+    id: m.id,
+    residenceId: m.residenceId,
+    kind: m.envoye ? "syndic" : "resident",
+    subject: m.objet,
+    lotLabel: null,
+    lotId: null,
+    residentUid: m.residentUid || null,
+    from: m.de[0]?.email ?? null,
+    to: m.a.map((c) => c.email),
+    text: m.texte || m.extrait,
+    html: null,
+    date: m.date,
+    status: m.envoye ? "boite_envoye" : "boite_recu",
+    nodo: null,
+    error: null,
+    repliedBy: null,
+    topic: objetSimple(m.objet) || "(sans objet)",
+    repliedTo: null,
+    unreadByAgency: !m.lu,
+    agencyCopy: null,
+    source: "boite",
+    boite: m,
+  }
+}
+
+// Un mail reçu dans deux boîtes de l'agence (gestionnaire en copie) n'est
+// montré qu'une fois : le premier de la liste (le plus récent d'abord).
+export function sansDoublons(mails: MailBoite[]): MailBoite[] {
+  const vus = new Set<string>()
+  return mails.filter((m) => !m.messageId || (!vus.has(m.messageId) && !!vus.add(m.messageId)))
 }
 
 export function subscribeToResidenceMailbox(
@@ -192,6 +241,9 @@ export function subscribeToResidenceMailbox(
 // d'origine ; sinon l'objet (topic, sans casse ni espaces en bord) ; sinon le
 // mail seul (anciens mails). byKey : mails chargés, par `${residenceId}:${id}`.
 export function conversationKey(mail: ResidenceMail, byKey: Map<string, ResidenceMail>): string {
+  // Mail de la boîte : sa conversation de messagerie (References,
+  // In-Reply-To, sinon l'objet ; boites_mail.fil).
+  if (mail.boite) return `boite|${mail.boite.fil || mail.id}`
   const base = [mail.residenceId, mail.residentUid ?? "", mail.subject].join("|")
   if (mail.repliedTo) {
     const origin = byKey.get(`${mail.residenceId}:${mail.repliedTo}`)
@@ -337,7 +389,7 @@ export function subscribeToUnreadMailCount(
 export async function markMailsRead(mails: ResidenceMail[]): Promise<void> {
   await Promise.all(
     mails
-      .filter((mail) => mail.unreadByAgency)
+      .filter((mail) => mail.unreadByAgency && mail.source === "app")
       .map((mail) => updateDoc(doc(db, "residences", mail.residenceId, "mail", mail.id), { unreadByAgency: false }))
   )
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { Building2, Inbox, Search } from "lucide-react"
+import { Building2, FolderOpen, Inbox, MailSearch, Search } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import type { Residence } from "@/types/residence"
@@ -7,6 +7,10 @@ import type { Residence } from "@/types/residence"
 function fold(value: string): string {
   return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
 }
+
+// Sélection de la colonne de gauche : « Autres mails » (mails de la boîte
+// reliée sans résidence) et « Tous les mails » (la boîte lue en direct).
+export const AUTRES_MAILS = "autres"
 
 function FolderItem({
   icon: Icon,
@@ -51,7 +55,8 @@ function FolderItem({
 
 // Colonne de gauche de la page Messages (comme la GED) : toutes les
 // résidences, puis chaque résidence avec son nombre de messages ; celles
-// sans message sont repliées.
+// sans message sont repliées. Boîte mail reliée : « Autres mails » (mails
+// gardés sans résidence) et « Tous les mails » (toute la boîte, en direct).
 export function MailboxNavigator({
   residences,
   counts,
@@ -59,13 +64,21 @@ export function MailboxNavigator({
   total,
   selectedId,
   onSelect,
+  direct = false,
+  directActive = false,
+  onDirect,
 }: {
   residences: Residence[]
+  // Par résidence ; AUTRES_MAILS : mails de la boîte sans résidence.
   counts: Record<string, number>
   unread: Record<string, number>
   total: number
   selectedId: string | null
   onSelect: (residenceId: string | null) => void
+  // Boîte reliée : « Tous les mails ».
+  direct?: boolean
+  directActive?: boolean
+  onDirect?: () => void
 }) {
   const [query, setQuery] = useState("")
   const [showEmpty, setShowEmpty] = useState(false)
@@ -77,6 +90,7 @@ export function MailboxNavigator({
   const matching = q ? sorted.filter((r) => fold(`${r.name} ${r.address?.city ?? ""}`).includes(q)) : sorted
   const withMail = matching.filter((r) => (counts[r.id] ?? 0) > 0 || (unread[r.id] ?? 0) > 0 || r.id === selectedId)
   const empty = matching.filter((r) => !withMail.includes(r))
+  const autres = counts[AUTRES_MAILS] ?? 0
 
   return (
     <nav className="flex min-w-0 flex-col gap-3">
@@ -85,7 +99,7 @@ export function MailboxNavigator({
         label="Toutes les résidences"
         count={total}
         unread={Object.values(unread).reduce((sum, n) => sum + n, 0)}
-        active={selectedId === null}
+        active={selectedId === null && !directActive}
         onClick={() => onSelect(null)}
       />
       <div className="h-px bg-border" />
@@ -109,7 +123,7 @@ export function MailboxNavigator({
             label={r.name}
             count={counts[r.id] ?? 0}
             unread={unread[r.id] ?? 0}
-            active={r.id === selectedId}
+            active={r.id === selectedId && !directActive}
             onClick={() => onSelect(r.id)}
           />
         ))}
@@ -123,7 +137,7 @@ export function MailboxNavigator({
                 label={r.name}
                 count={0}
                 muted
-                active={r.id === selectedId}
+                active={r.id === selectedId && !directActive}
                 onClick={() => onSelect(r.id)}
               />
             ))
@@ -137,6 +151,27 @@ export function MailboxNavigator({
             </button>
           ))}
       </div>
+      {(direct || autres > 0) && (
+        <>
+          <div className="h-px bg-border" />
+          <p className="px-2 text-sm font-bold">Boîte mail</p>
+          <div className="flex flex-col gap-0.5">
+            {autres > 0 && (
+              <FolderItem
+                icon={FolderOpen}
+                label="Autres mails"
+                count={autres}
+                unread={unread[AUTRES_MAILS] ?? 0}
+                active={selectedId === AUTRES_MAILS && !directActive}
+                onClick={() => onSelect(AUTRES_MAILS)}
+              />
+            )}
+            {direct && onDirect && (
+              <FolderItem icon={MailSearch} label="Tous les mails" count={0} active={directActive} onClick={onDirect} />
+            )}
+          </div>
+        </>
+      )}
     </nav>
   )
 }

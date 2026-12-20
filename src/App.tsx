@@ -34,6 +34,7 @@ const ContactsPage = lazy(() => import("@/pages/ContactsPage"))
 const ContactDetailPage = lazy(() => import("@/pages/ContactDetailPage"))
 const DocumentsPage = lazy(() => import("@/pages/DocumentsPage"))
 const MessagesPage = lazy(() => import("@/pages/MessagesPage"))
+const BoiteMailRetourPage = lazy(() => import("@/pages/BoiteMailRetourPage"))
 const ProfilePage = lazy(() => import("@/pages/ProfilePage"))
 const SharedInterventionPage = lazy(() => import("@/pages/SharedInterventionPage"))
 const OfferPage = lazy(() => import("@/pages/OfferPage"))
@@ -169,6 +170,8 @@ function App() {
           <Route path="contacts/:id" element={<ContactDetailPage />} />
           <Route path="documents" element={<DocumentsPage />} />
           <Route path="messages" element={<MessagesPage />} />
+          {/* Retour de Microsoft : boîte Outlook du syndic reliée (boites_syndic.py). */}
+          <Route path="boite-mail/retour" element={<BoiteMailRetourPage />} />
           <Route path="profil" element={<ProfilePage />} />
           <Route path="facturation" element={<BillingRedirect />} />
           <Route

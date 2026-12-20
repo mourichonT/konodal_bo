@@ -9,6 +9,9 @@ import { formatFullDate, formatListDate, MAIL_CATEGORY_LABELS, MAIL_STATUS } fro
 import { emailInitials } from "@/lib/licences"
 import { emailPreviewHtml } from "@/lib/emailTemplate"
 import { mailPlainText, replyToResidentMail, type ResidenceMail } from "@/lib/messages"
+import { BoiteMailCorps, BoiteMailEntetes } from "@/components/messages/BoiteMailParts"
+import { BoiteReply } from "@/components/messages/BoiteReply"
+import type { BoiteSyndic, MailBoite } from "@/lib/boiteMail"
 import { cn, PRIMARY_CTA_CLASS } from "@/lib/utils"
 
 // Réponse et analyse de Nodo (volet de lecture) : la réponse envoyée au
@@ -102,6 +105,7 @@ export function MailReader({
   onSelect,
   onBack,
   reply,
+  boites = [],
 }: {
   mail: ResidenceMail | null
   thread: ResidenceMail[]
@@ -113,6 +117,9 @@ export function MailReader({
   // réglage de l'agence est actif, « disabled » sinon ; rien pour un
   // superAdmin (consultation seule).
   reply: "allowed" | "disabled" | null
+  // Boîtes reliées de l'agence : réponse depuis la boîte aux mails qui en
+  // viennent (vide pour le superAdmin, qui ne les lit pas).
+  boites?: BoiteSyndic[]
 }) {
   if (!mail) {
     return (
@@ -124,7 +131,13 @@ export function MailReader({
   }
   const status = MAIL_STATUS[mail.status]
   const name = senderName(mail)
-  const title = [residenceName(mail.residenceId), mail.lotLabel && `Lot ${mail.lotLabel}`].filter(Boolean).join(" · ")
+  const title = [
+    mail.residenceId ? residenceName(mail.residenceId) : mail.boite ? "Autres mails" : null,
+    mail.lotLabel && `Lot ${mail.lotLabel}`,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+  const filBoite = thread.map((item) => item.boite).filter((item): item is MailBoite => !!item)
   return (
     <article className="flex min-w-0 flex-col gap-4">
       <Button type="button" variant="ghost" size="sm" className="w-fit lg:hidden" onClick={onBack}>
@@ -147,25 +160,29 @@ export function MailReader({
           <div className="min-w-0 flex-1">
             <div className="truncate text-[14px] font-bold text-[oklch(22%_0.01_150)]">
               {name}
-              {mail.kind === "syndic" && mail.from && (
+              {mail.kind === "syndic" && mail.from && !mail.boite && (
                 <span className="font-normal text-muted-foreground"> &lt;{mail.from}&gt;</span>
               )}
             </div>
-            <div className="truncate text-[12px] text-muted-foreground">
-              {mail.kind === "resident"
-                ? `À : ${mail.to.join(", ") || "syndic"}`
-                : mail.status === "outgoing" && mail.repliedBy
-                  ? `Message envoyé depuis Konodal · ${mail.repliedBy.name}`
-                  : mail.repliedBy
-                    ? `Réponse depuis Konodal · ${mail.repliedBy.name}`
-                    : "Réponse rapatriée de la boîte du syndic"}
-            </div>
+            {mail.boite ? (
+              <BoiteMailEntetes mail={mail.boite} />
+            ) : (
+              <div className="truncate text-[12px] text-muted-foreground">
+                {mail.kind === "resident"
+                  ? `À : ${mail.to.join(", ") || "syndic"}`
+                  : mail.status === "outgoing" && mail.repliedBy
+                    ? `Message envoyé depuis Konodal · ${mail.repliedBy.name}`
+                    : mail.repliedBy
+                      ? `Réponse depuis Konodal · ${mail.repliedBy.name}`
+                      : "Réponse rapatriée de la boîte du syndic"}
+              </div>
+            )}
           </div>
           <span className="shrink-0 text-[12px] text-muted-foreground">{formatFullDate(mail.date)}</span>
         </div>
       </div>
 
-      <MailBody mail={mail} />
+      {mail.boite ? <BoiteMailCorps mail={mail.boite} /> : <MailBody mail={mail} />}
       <NodoPanel mail={mail} />
       {mail.status === "error" && (
         <p className="m-0 rounded-[12px] border border-[oklch(88%_0.06_25)] bg-[oklch(97.5%_0.015_25)] p-3 text-[12.5px] text-[oklch(42%_0.15_27)]">
@@ -241,12 +258,17 @@ export function MailReader({
         </section>
       )}
 
-      {reply === "disabled" && (
+      {mail.boite && boites.length > 0 && (
+        <BoiteReply key={conversationTargetKey(filBoite)} fil={filBoite} boites={boites} />
+      )}
+      {!mail.boite && reply === "disabled" && (
         <p className="m-0 border-t border-[oklch(95%_0.003_100)] pt-4 text-[12.5px] text-muted-foreground">
           Réponses depuis Konodal désactivées pour votre agence (fiche Agence, « Réponses dans l'application »).
         </p>
       )}
-      {reply === "allowed" && <ReplyBox key={threadTarget(thread)?.key ?? mail.key} target={threadTarget(thread)} />}
+      {!mail.boite && reply === "allowed" && (
+        <ReplyBox key={threadTarget(thread)?.key ?? mail.key} target={threadTarget(thread)} />
+      )}
 
       {mail.residentUid && (
         <Button variant="outline" size="sm" className="w-fit" render={<Link to={`/residents/${mail.residentUid}`} />}>
@@ -256,6 +278,12 @@ export function MailReader({
       )}
     </article>
   )
+}
+
+// Clé du formulaire de réponse d'un fil de la boîte : il repart à vide quand
+// la conversation change ou qu'un mail s'y ajoute.
+function conversationTargetKey(fil: MailBoite[]): string {
+  return fil.map((m) => m.id).join(",")
 }
 
 // Message auquel répond le BO : le dernier du résident dans l'échange, sinon
