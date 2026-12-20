@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   Library,
+  Handshake,
 } from "lucide-react"
 import { useAuth } from "@/lib/auth-context"
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin"
@@ -131,6 +132,7 @@ const superAdminNavGroup: NavGroup = {
       ],
     },
     { to: "/acces", label: "Accès", icon: ShieldCheck },
+    { to: "/apporteurs", label: "Apporteurs", icon: Handshake },
   ],
 }
 

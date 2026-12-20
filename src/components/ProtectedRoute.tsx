@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 // liste complète des résidents/agences avant ce garde-fou).
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, loading: authLoading, logout } = useAuth()
-  const { isSuperAdmin, isAgence, isAgent, geranceId, loading: roleLoading } = useAccountRole()
+  const { isSuperAdmin, isAgence, isAgent, isApporteur, geranceId, loading: roleLoading } = useAccountRole()
 
   if (authLoading || (user && roleLoading)) {
     return (
@@ -25,6 +25,11 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
 
   if (!user) {
     return <Navigate to="/login" replace />
+  }
+
+  // Apporteur d'affaires : son seul espace est /apporteur (RequireApporteur).
+  if (isApporteur) {
+    return <Navigate to="/apporteur" replace />
   }
 
   if (!isSuperAdmin && !isAgence && !isAgent) {

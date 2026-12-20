@@ -15,6 +15,7 @@ export function AddressAutocompleteInput({
   onSelect,
   required,
   className,
+  placeholder,
 }: {
   id: string
   value: string
@@ -22,6 +23,7 @@ export function AddressAutocompleteInput({
   onSelect: (address: { street: string; zipCode: string; city: string }) => void
   required?: boolean
   className?: string
+  placeholder?: string
 }) {
   const [suggestions, setSuggestions] = useState<AddressSearchResult[]>([])
   const [open, setOpen] = useState(false)
@@ -59,6 +61,7 @@ export function AddressAutocompleteInput({
         id={id}
         required={required}
         className={className}
+        placeholder={placeholder}
         autoComplete="off"
         value={value}
         onChange={(e) => handleChange(e.target.value)}

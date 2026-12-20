@@ -13,6 +13,9 @@ export type AccountRole = {
   // firestore.rules, matrice de droits BO).
   isAgence: boolean
   isAgent: boolean
+  // Apporteur d'affaires (functions_python/apporteurs.py) : ne voit que son
+  // espace /apporteur (ApporteurLayout), jamais le reste du BO.
+  isApporteur: boolean
   // Résolus uniquement pour agence/agent : la gérance où cet uid apparaît
   // dans serviceSyndicAgentUids/geranceLocativeAgentUids (posé par
   // invite_agency_account). null tant que non résolu ou compte non lié.
@@ -32,7 +35,11 @@ export function useAccountRole(): AccountRole {
   const { user } = useAuth()
   const [accountType, setAccountType] = useState<string | null>(null)
   const [proResidenceIds, setProResidenceIds] = useState<string[]>([])
-  const [userLoading, setUserLoading] = useState(true)
+  // Compte dont le rôle est lu : tant que ce n'est pas l'utilisateur
+  // connecté, le rôle est « en cours » (sinon, au rendu où user arrive,
+  // l'ancien état « chargé » laisserait passer un rôle vide - un apporteur
+  // qui recharge /apporteur/... repartait à l'accueil).
+  const [resolvedUid, setResolvedUid] = useState<string | null>(null)
   const [gerances, setGerances] = useState<Gerance[]>([])
   const [gerancesLoading, setGerancesLoading] = useState(true)
 
@@ -40,24 +47,24 @@ export function useAccountRole(): AccountRole {
     if (!user) {
       setAccountType(null)
       setProResidenceIds([])
-      setUserLoading(false)
+      setResolvedUid(null)
       return
     }
-    setUserLoading(true)
     return subscribeToUser(
       user.uid,
       (konodalUser) => {
         setAccountType(konodalUser?.accountType ?? null)
         setProResidenceIds(konodalUser?.proResidenceIds ?? [])
-        setUserLoading(false)
+        setResolvedUid(user.uid)
       },
       () => {
         setAccountType(null)
         setProResidenceIds([])
-        setUserLoading(false)
+        setResolvedUid(user.uid)
       }
     )
   }, [user])
+  const userLoading = !!user && resolvedUid !== user.uid
 
   const isAgence = accountType === "agence"
   const isAgent = accountType === "agent"
@@ -100,6 +107,7 @@ export function useAccountRole(): AccountRole {
     isSuperAdmin: accountType === "superAdmin",
     isAgence,
     isAgent,
+    isApporteur: accountType === "apporteur",
     geranceId,
     serviceType,
     proResidenceIds,

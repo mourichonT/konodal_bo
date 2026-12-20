@@ -38,6 +38,15 @@ import ResidenceRequestDetailPage from "@/pages/ResidenceRequestDetailPage"
 import ContentsLayout from "@/pages/ContentsLayout"
 import ResidenceImportPage from "@/pages/ResidenceImportPage"
 import ClaudeConnectPage from "@/pages/ClaudeConnectPage"
+import ApporteursAdminPage from "@/pages/ApporteursAdminPage"
+import ApporteurHomePage from "@/pages/apporteur/ApporteurHomePage"
+import ApporteurApportsPage from "@/pages/apporteur/ApporteurApportsPage"
+import ApporteurNouvelApportPage from "@/pages/apporteur/ApporteurNouvelApportPage"
+import ApporteurCreditsPage from "@/pages/apporteur/ApporteurCreditsPage"
+import ApporteurEchangePage from "@/pages/apporteur/ApporteurEchangePage"
+import ConfirmerApportPage from "@/pages/ConfirmerApportPage"
+import { ApporteurLayout } from "@/components/apporteur/ApporteurLayout"
+import { RequireApporteur } from "@/components/apporteur/RequireApporteur"
 
 // Ancienne page Facturation : devenue l'onglet Abonnement de la page Agence.
 // Les retours Stripe (Checkout, portail) arrivent encore ici, avec ?checkout=.
@@ -56,9 +65,30 @@ function App() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/partage/:token" element={<SharedInterventionPage />} />
       <Route path="/offre/:token" element={<OfferPage />} />
+      {/* Confirmation d'un apport par le contact apporté (lien du mail). */}
+      <Route path="/confirmer-apport/:token" element={<ConfirmerApportPage />} />
       {/* Autorisation du connecteur Konodal dans Claude (OAuth) : gère
           elle-même la connexion, pour revenir ici après /login. */}
       <Route path="/connexion-claude" element={<ClaudeConnectPage />} />
+      {/* Espace des apporteurs d'affaires (apporteurs.py) : à part du BO,
+          qui renvoie ces comptes ici (ProtectedRoute). */}
+      <Route
+        path="/apporteur"
+        element={
+          <RequireApporteur>
+            <ApporteurLayout />
+          </RequireApporteur>
+        }
+      >
+        <Route index element={<ApporteurHomePage />} />
+        <Route path="apports" element={<ApporteurApportsPage />} />
+        <Route path="apporter" element={<ApporteurNouvelApportPage />} />
+        <Route path="credits" element={<ApporteurCreditsPage />} />
+        <Route path="credits/echanger" element={<ApporteurEchangePage />} />
+        {/* Anciennes adresses des formulaires. */}
+        <Route path="residence" element={<Navigate to="/apporteur/apporter?type=residence" replace />} />
+        <Route path="syndic" element={<Navigate to="/apporteur/apporter?type=syndic" replace />} />
+      </Route>
       <Route
         element={
           <ProtectedRoute>
@@ -161,6 +191,14 @@ function App() {
           element={
             <RequireSuperAdmin>
               <AccesPage />
+            </RequireSuperAdmin>
+          }
+        />
+        <Route
+          path="apporteurs"
+          element={
+            <RequireSuperAdmin>
+              <ApporteursAdminPage />
             </RequireSuperAdmin>
           }
         />
