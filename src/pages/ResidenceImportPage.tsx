@@ -15,6 +15,7 @@ import { PRIMARY_CTA_CLASS } from "@/lib/utils"
 import { subscribeToResidences } from "@/lib/residences"
 import {
   createResidenceFromImport,
+  fileImportDocuments,
   downloadProposalXlsx,
   proposalLots,
   subscribeToResidenceImport,
@@ -195,7 +196,21 @@ function ProposalReview({ job }: { job: ResidenceImport }) {
     setCreating(true)
     try {
       const residenceId = await createResidenceFromImport(job, state, { name, street, zipCode, city })
-      toast.success("Résidence créée")
+      const { missing, tooBig } = await fileImportDocuments(job, residenceId)
+      if (missing.length > 0) {
+        toast.warning(
+          `Résidence créée, mais à ajouter vous-même dans ses documents : ${missing.join(", ")}`,
+          { duration: Infinity, closeButton: true }
+        )
+      } else {
+        toast.success("Résidence créée, documents rangés")
+      }
+      if (tooBig.length > 0) {
+        toast.warning(`Plus de 40 Mo, Nodo ne pourra pas lire : ${tooBig.join(", ")}`, {
+          duration: Infinity,
+          closeButton: true,
+        })
+      }
       navigate(`/residences/${residenceId}`)
     } catch (err) {
       toast.error("Échec de la création : " + (err as Error).message)

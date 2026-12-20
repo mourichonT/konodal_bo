@@ -11,8 +11,9 @@ import {
   type Timestamp,
   type Unsubscribe,
 } from "firebase/firestore"
-import { ref, uploadBytesResumable } from "firebase/storage"
+import { getBlob, ref, uploadBytesResumable } from "firebase/storage"
 import { db, storage } from "@/firebase"
+import { targetLabel, uploadGedDocuments, type GedTarget } from "@/lib/ged"
 import { createResidence } from "@/lib/residences"
 import { importLots } from "@/lib/lots"
 import {
@@ -31,7 +32,9 @@ import { emptyAddress, type Address } from "@/types/residence"
 //   2. dans Claude, le connecteur lit les pages et écrit la proposition
 //      (status "reading" puis "ready", step = avancement) ;
 //   3. le superAdmin vérifie ici et crée la résidence avec les écritures
-//      habituelles du BO (createResidence puis importLots) : "created".
+//      habituelles du BO (createResidence puis importLots) : "created" ;
+//   4. les PDF sont rangés dans les documents de la résidence, non partagés :
+//      le serveur en fait la copie texte que lit Nodo (nodo_markdown.py).
 // Le connecteur ne crée ni ne modifie jamais une résidence.
 
 const COLLECTION = "residenceImports"
@@ -210,6 +213,50 @@ function alternateAddresses(proposal: ResidenceProposal, zipCode: string, city: 
 }
 
 /** Crée la résidence et ses lots, puis marque l'import comme créé. */
+// Au-delà, le serveur ne convertit pas le document (nodo_documents.py).
+export const CONVERSION_MAX_FILE_BYTES = 40 * 1024 * 1024
+
+/** Titre lu par Claude pour ce fichier (numérotés à partir de 1), sinon son nom. */
+function documentTitle(proposal: ResidenceProposal, file: ResidenceImportFile, index: number): string {
+  const read = (proposal.documents ?? []).find((d) => d.fichier === index + 1 && d.titre?.trim())
+  return read?.titre?.trim() || file.name.replace(/\.pdf$/i, "")
+}
+
+/**
+ * Range les PDF de l'import dans les documents de la résidence, visibles du
+ * seul superAdmin. Renvoie les fichiers non rangés et ceux trop lourds pour
+ * être convertis ; la résidence est déjà créée, rien n'est annulé.
+ */
+export async function fileImportDocuments(
+  job: ResidenceImport,
+  residenceId: string
+): Promise<{ missing: string[]; tooBig: string[] }> {
+  const target: GedTarget = { scope: "residence", residenceId }
+  const missing: string[] = []
+  const tooBig: string[] = []
+  for (const [i, entry] of (job.files ?? []).entries()) {
+    try {
+      const blob = await getBlob(ref(storage, entry.path))
+      const file = new File([blob], entry.name, { type: "application/pdf" })
+      await uploadGedDocuments(
+        target,
+        [file],
+        {
+          name: documentTitle(job.proposal!, entry, i),
+          category: "Documents juridiques de la copropriété",
+          visibility: "internal",
+        },
+        targetLabel(target)
+      )
+      if (blob.size > CONVERSION_MAX_FILE_BYTES) tooBig.push(entry.name)
+    } catch (err) {
+      console.error(`Import : ${entry.name} non rangé`, err)
+      missing.push(entry.name)
+    }
+  }
+  return { missing, tooBig }
+}
+
 export async function createResidenceFromImport(
   job: ResidenceImport,
   state: ProposalState,
